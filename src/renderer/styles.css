@@ -215,7 +215,12 @@ input[type=range].temp { --fill: var(--temp); }
   background: var(--panel-2); border: 1px solid var(--line); padding: 12px 18px; border-radius: 12px; transition: all .25s;
   box-shadow: 0 10px 30px rgba(0,0,0,.5); max-width: 560px;
 }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast-action {
+  margin-left: 14px; padding: 4px 12px; border-radius: 8px; border: 1px solid var(--accent);
+  background: transparent; color: var(--accent); font-weight: 700; cursor: pointer;
+}
+.toast-action:hover { background: var(--accent); color: var(--accent-ink); }
 .toast.ok { border-color: #1f5c3a; } .toast.err { border-color: #6a2a2a; color: #ffc2c2; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; max-width: 440px; }
 dialog::backdrop { background: rgba(0,0,0,.6); }

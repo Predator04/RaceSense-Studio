@@ -74,12 +74,20 @@
     return el;
   }
 
-  function toast(msg, kind = 'ok') {
+  /** Show a message. `action` = [label, fn] adds a button (e.g. Undo) and keeps the toast up longer. */
+  function toast(msg, kind = 'ok', action = null) {
     const t = $('#toast');
-    t.textContent = msg;
+    t.replaceChildren(document.createTextNode(msg));
+    if (action) {
+      const b = document.createElement('button');
+      b.className = 'toast-action';
+      b.textContent = action[0];
+      b.addEventListener('click', () => { t.className = 'toast'; action[1](); }, { once: true });
+      t.append(b);
+    }
     t.className = `toast show ${kind}`;
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => (t.className = 'toast'), kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
+    toast.t = setTimeout(() => (t.className = 'toast'), action ? 8000 : kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
   }
 
   function confirmBox(title, body, okText = 'Continue') {
@@ -514,15 +522,23 @@
         if (e.key === 'F2') { e.preventDefault(); select(); renameTab(tab, i); }
       });
       if (n > 1) {
-        tab.append(h('button', { class: 'close', title: `Remove ${presetName(i)}`, 'aria-label': `Remove ${presetName(i)}`, onclick: async (e) => {
+        tab.append(h('button', { class: 'close', title: `Remove ${presetName(i)}`, 'aria-label': `Remove ${presetName(i)}`, onclick: (e) => {
           e.stopPropagation();
-          if (!(await confirmBox(`Remove ${presetName(i)}?`, 'Its settings are deleted and later presets move up one place.', 'Remove'))) return;
+          // remove straight away; Undo in the toast brings it back
+          const snapshot = { presets: JSON.parse(JSON.stringify(cfg.presets)), names: names.slice(), limit: cfg.global.limitPresets, active };
+          const removedName = presetName(i);
           cfg.presets.splice(i, 1); cfg.presets.push(S.defaultPreset());
           names.splice(i, 1);
           cfg.global.limitPresets--;
           if (i < active) active--; // keep the same preset selected after the ones above it shift up
           active = Math.min(active, cfg.global.limitPresets - 1);
           changed(); renderPresets(); render();
+          toast(`Removed ${removedName}`, 'ok', ['Undo', () => {
+            cfg.presets = snapshot.presets; names = snapshot.names;
+            cfg.global.limitPresets = snapshot.limit; active = snapshot.active;
+            changed(); renderPresets(); render();
+            toast(`${removedName} restored`);
+          }]);
         } }, '×'));
       }
       bar.append(tab);
