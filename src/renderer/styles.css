@@ -184,8 +184,9 @@ input[type=range].temp { --fill: var(--temp); }
 .switch input:checked + .track::after { transform: translateX(16px); }
 
 /* ---------- sessions ---------- */
-.labels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
-.labels .lab { display: grid; gap: 4px; }
+.labels { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.labels .lab { display: grid; gap: 4px; min-width: 0; }
+.labels input { width: 100%; min-width: 0; color: var(--text); }
 .labels .lab small { color: var(--muted); font-size: 11px; }
 .labels input {
   padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
