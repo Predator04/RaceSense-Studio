@@ -156,7 +156,7 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 | **Gauge connection** | Which drive the gauge is on and which of its files were found. |
 | **Battery** | Explains why the level isn't available yet. |
 | **Presets** | How many presets the gauge lets you choose from (1–7). |
-| **Clock** | **Set gauge clock** sets the gauge's time and date from the PC. The gauge reads its clock from when `ReadMe.txt` was last saved, so the app re-saves that file. Unplug the gauge afterwards to apply it. |
+| **Clock** | **Set gauge clock** sets the gauge's time and date from the PC. The gauge reads its clock from when `ReadMe.txt` was last saved, so the app updates that saved time (the file's contents aren't changed). Unplug the gauge afterwards to apply it. |
 | **Firmware update** | Choose a firmware package (e.g. `firmware_144.bin`) and install it. The app checks the file looks like a RaceSense package first. **Experimental:** the method copies the file to the gauge as `App.bin`, like the original tool, but hasn't been tried on a real gauge yet. |
 | **About** | App version, and a button to show the log file. |
 | **App updates** | Update status, **Check for updates**, and **Restart and update** when a new version is ready. |
@@ -249,10 +249,14 @@ Updates only work in the installed app, not when running from source.
 - **Same drive check.** If the gauge's drive letter changes between you clicking and the app
   writing, the write is cancelled.
 - **Backups.** Before overwriting `Setup.bin` or `App.bin`, the old file is copied to the PC
-  (the last 30 of each are kept).
+  (the last 30 of each are kept). To restore one, use **Open** and pick it from the backups folder.
+- **No half-written files.** New files are written to a temporary copy first (on the gauge and on
+  the PC), checked, then swapped in. If the gauge is unplugged mid-write, the old file is still there.
 - **Read-back check.** Every file is read back after writing and compared.
-- **No half-written files on the PC.** Saves go to a temporary file first, then replace the old one.
-- **One gauge operation at a time**, and the app won't close in the middle of a write.
+- **One gauge operation at a time**, enforced even if the window is reloaded, and the app asks
+  before closing in the middle of a write.
+- **Look-alike drives are ignored.** A USB stick only counts as the gauge if its `Setup.bin` is
+  the real 2048-byte size.
 - **Values are checked** before writing: anything out of range or damaged is corrected or
   rejected, never sent to the gauge as-is.
 - **Locked-down app.** The window can't navigate to websites or open new windows, and only the

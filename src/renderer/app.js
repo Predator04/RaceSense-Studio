@@ -55,6 +55,8 @@
       if (gaugeOp) gaugeOpRunning = false;
       if (btn) { delete btn.dataset.busy; btn.classList.remove('busy'); btn.removeAttribute('aria-busy'); btn.disabled = wasDisabled; }
       refreshButtons();
+      // the Device page isn't redrawn during a gauge operation, so bring it up to date now
+      if (gaugeOp && section === 'device') render();
     }
   }
   const preset = () => cfg.presets[active];
@@ -77,17 +79,28 @@
   /** Show a message. `action` = [label, fn] adds a button (e.g. Undo) and keeps the toast up longer. */
   function toast(msg, kind = 'ok', action = null) {
     const t = $('#toast');
+    // don't let a passing status message (e.g. "Gauge connected") wipe out an Undo:
+    // show it once the Undo toast has gone. Errors still show straight away.
+    if (!action && toast.hasAction && kind !== 'err') { toast.queued = [msg, kind]; return; }
+    const hide = () => {
+      t.className = 'toast';
+      t.replaceChildren(); // remove the Undo button too, so it can't be reached by Tab once hidden
+      toast.hasAction = false;
+      const q = toast.queued; toast.queued = null;
+      if (q) toast(q[0], q[1]);
+    };
     t.replaceChildren(document.createTextNode(msg));
+    toast.hasAction = !!action;
     if (action) {
       const b = document.createElement('button');
       b.className = 'toast-action';
       b.textContent = action[0];
-      b.addEventListener('click', () => { t.className = 'toast'; action[1](); }, { once: true });
+      b.addEventListener('click', () => { clearTimeout(toast.t); toast.queued = null; hide(); action[1](); }, { once: true });
       t.append(b);
     }
     t.className = `toast show ${kind}`;
     clearTimeout(toast.t);
-    toast.t = setTimeout(() => (t.className = 'toast'), action ? 8000 : kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
+    toast.t = setTimeout(hide, action ? 8000 : kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
   }
 
   function confirmBox(title, body, okText = 'Continue') {
@@ -231,7 +244,18 @@
             h('div', { class: 'tyre-col' }, tyreSlider('RF', 'Right front'), tyreSlider('RR', 'Right rear'))),
           h('div', { class: 'link-row' }, link, h('span', { class: 'range' }, `Allowed ${R.min}–${R.max} ${UNIT_LABEL[u]}`))),
         card('press', 'Units', 'Pressure units shown on the gauge for this preset.',
-          row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => { p.units = v; changed(true); }))),
+          row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => {
+            // each unit has its own allowed range on the gauge; show what will really be written
+            const before = JSON.stringify(p.targetsPsi);
+            p.units = v;
+            const R2 = S.RANGE[v];
+            for (const k of TY) {
+              const x = S.fromPsi(p.targetsPsi[k], v);
+              if (x > R2.max || x < R2.min) p.targetsPsi[k] = S.toPsi(Math.min(Math.max(x, R2.min), R2.max), v);
+            }
+            changed(true);
+            if (JSON.stringify(p.targetsPsi) !== before) toast(`Some targets were outside the ${UNIT_LABEL[v]} range (${R2.min}–${R2.max}) and were adjusted.`, 'warn');
+          }))),
         card('press', 'Readout', 'How pressures appear on the gauge screen.',
           row('Show as', 'Actual pressure, or the difference from target', seg([['actual', 'Actual'], ['offset', 'Offset']], p.display, (v) => { p.display = v; changed(); })),
           row('Resolution', 'High shows an extra decimal', seg([['normal', 'Normal'], ['high', 'High']], p.displayResolution, (v) => { p.displayResolution = v; changed(); }))),
@@ -285,8 +309,12 @@
   function sectionDisplay() {
     const g = cfg.global;
     const bi = S.BRIGHTNESS.indexOf(g.brightness);
+    // preview uses the selected preset's real RF target and units
+    const p = preset();
+    const R = S.RANGE[p.units];
+    const rf = S.fromPsi(p.targetsPsi.RF, p.units).toFixed(decimals(R.step));
     const preview = h('div', { class: `oled ${g.brightness}` },
-      h('div', { class: 'big' }, 'RF 30.0 PSI'),
+      h('div', { class: 'big' }, `RF ${rf} ${p.units === 'kgf' ? 'KG' : p.units.toUpperCase()}`),
       h('div', { class: 'small' }, h('span', {}, g.dateFormat === 'mdy' ? '12/05/2026' : g.dateFormat === 'ymd' ? '2026/12/05' : '05/12/2026'),
         h('span', {}, `TRK 21${g.tempUnits === 'F' ? '°F' : '°C'}`)));
     return [
@@ -305,7 +333,7 @@
   function sectionSessions() {
     const g = cfg.global;
     const inputs = g.sessionLabels.map((lab, i) => {
-      const inp = h('input', { maxlength: 4, value: lab, placeholder: '—' });
+      const inp = h('input', { maxlength: 4, value: lab, placeholder: '—', 'aria-label': `Session ${i + 1} label` });
       inp.addEventListener('input', () => {
         const clean = inp.value.toUpperCase().replace(/[^A-Z0-9 +\-]/g, '');
         if (clean !== inp.value) {
@@ -439,15 +467,23 @@
     if (update.state === 'ready' && prev.state !== 'ready') toast(`RaceSense Studio v${update.version} is ready. Restart from Device › App updates.`, 'ok');
     // progress events are frequent: only redraw on state change or every 5%
     const step = (x) => Math.floor((x.percent || 0) / 5);
-    if (section === 'device' && (prev.state !== update.state || step(prev) !== step(update))) render();
+    if (section !== 'device' || gaugeOpRunning) return; // redrawn when the operation ends
+    if (prev.state !== update.state) return render();
+    // during a download just move the bar, so focus and anything being typed aren't lost
+    const bar = document.querySelector('.progress .bar');
+    const txt = document.querySelector('.update-downloading');
+    if (bar && update.state === 'downloading' && step(prev) !== step(update)) {
+      bar.style.width = `${Math.round(update.percent || 0)}%`;
+      if (txt) txt.textContent = `Downloading v${update.version}: ${Math.round(update.percent || 0)}%`;
+    }
   });
   api.updateStatus().then((s) => { if (s) update = s; }).catch(() => {});
 
   function sectionHelp() {
     // ----- code decoder -----
     const out = h('div', { class: 'decode-out' });
-    const stepIn = h('input', { class: 'code-in', maxlength: 4, placeholder: '46' });
-    const fIn = h('input', { class: 'code-in', maxlength: 4, placeholder: '00' });
+    const stepIn = h('input', { class: 'code-in', maxlength: 10, placeholder: '46' });
+    const fIn = h('input', { class: 'code-in', maxlength: 6, placeholder: '00' });
     const sure = (x) => (x.sure ? null : h('span', { class: 'guess', title: 'Worked out from the surrounding firmware code, not seen directly' }, 'best guess'));
     const decode = () => {
       const rows = [];
@@ -525,17 +561,24 @@
         tab.append(h('button', { class: 'close', title: `Remove ${presetName(i)}`, 'aria-label': `Remove ${presetName(i)}`, onclick: (e) => {
           e.stopPropagation();
           // remove straight away; Undo in the toast brings it back
-          const snapshot = { presets: JSON.parse(JSON.stringify(cfg.presets)), names: names.slice(), limit: cfg.global.limitPresets, active };
           const removedName = presetName(i);
-          cfg.presets.splice(i, 1); cfg.presets.push(S.defaultPreset());
-          names.splice(i, 1);
+          const [removed] = cfg.presets.splice(i, 1); cfg.presets.push(S.defaultPreset());
+          const [removedLabel] = names.splice(i, 1);
+          const wasActive = i === active;
           cfg.global.limitPresets--;
           if (i < active) active--; // keep the same preset selected after the ones above it shift up
           active = Math.min(active, cfg.global.limitPresets - 1);
           changed(); renderPresets(); render();
+          // Undo puts back only the removed preset, so edits made since are kept
           toast(`Removed ${removedName}`, 'ok', ['Undo', () => {
-            cfg.presets = snapshot.presets; names = snapshot.names;
-            cfg.global.limitPresets = snapshot.limit; active = snapshot.active;
+            const n = cfg.global.limitPresets;
+            if (n >= S.MAX_PRESETS) { toast(`Can't bring back ${removedName}: all ${S.MAX_PRESETS} preset slots are in use.`, 'warn'); return; }
+            const at = Math.min(i, n);
+            cfg.presets.splice(at, 0, removed);
+            cfg.presets.length = S.MAX_PRESETS; // drop the blank slot that was added at the end on removal
+            names.splice(at, 0, removedLabel || '');
+            cfg.global.limitPresets = n + 1;
+            if (wasActive) active = at; else if (at <= active) active++;
             changed(); renderPresets(); render();
             toast(`${removedName} restored`);
           }]);
@@ -545,6 +588,15 @@
     }
     const add = h('button', { class: 'add-preset', title: n >= S.MAX_PRESETS ? 'The gauge holds up to 7 presets' : 'Add preset', disabled: n >= S.MAX_PRESETS }, '+');
     add.addEventListener('click', () => {
+      // A preset hidden by lowering "Active presets" is shown again rather than overwritten.
+      const hidden = cfg.presets[n];
+      if (hidden && JSON.stringify(hidden) !== JSON.stringify(S.defaultPreset())) {
+        cfg.global.limitPresets = n + 1;
+        active = n;
+        changed(); renderPresets(); render();
+        toast(`Showing ${presetName(n)} again (it was hidden when Active presets was lowered)`);
+        return;
+      }
       // new preset starts as a copy of the current one
       const from = presetName(active);
       cfg.presets[n] = JSON.parse(JSON.stringify(preset()));
@@ -561,22 +613,23 @@
     if (!tab.isConnected || tab.querySelector('input.rename')) return;
     const inp = h('input', { class: 'rename', value: names[i] || '', placeholder: presetName(i), maxlength: 18, 'aria-label': `Name for preset ${i + 1}` });
     let finished = false;
-    const finish = (save) => {
+    const finish = (save, refocus) => {
       if (finished) return; // Enter/Escape re-render the tabs, which also fires blur
       finished = true;
       if (save) { names[i] = inp.value.trim(); persist(); }
       renderPresets();
       if (save) refreshTitle();
-      const t = $('#presetBar').querySelectorAll('.preset')[i];
+      // after Enter/Escape go back to the tab; after clicking elsewhere, leave focus there
+      const t = refocus && $('#presetBar').querySelectorAll('.preset')[i];
       if (t) t.focus();
     };
     inp.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') finish(true);
-      if (e.key === 'Escape') finish(false);
+      if (e.key === 'Enter') finish(true, true);
+      if (e.key === 'Escape') finish(false, true);
     });
     inp.addEventListener('click', (e) => e.stopPropagation());
-    inp.addEventListener('blur', () => finish(true));
+    inp.addEventListener('blur', () => finish(true, false));
     tab.querySelector('.nm').replaceWith(inp);
     inp.focus(); inp.select();
   }
@@ -649,8 +702,8 @@
 
   function loadConfig(c, from, warnings) {
     cfg = S.normalize(c);
-    // preset names are only stored on this PC; keep them (they're just labels for the tabs)
-    names = names.slice(0, cfg.global.limitPresets);
+    // preset names are only stored on this PC and are just labels for the tabs; keep them all
+    // (including for presets that are hidden right now). Rename a tab if it no longer fits.
     active = 0;
     changed();
     renderPresets(); render();

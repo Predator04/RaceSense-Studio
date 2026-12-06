@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Menu } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { execFile } = require('node:child_process');
@@ -42,6 +42,9 @@ if (!app.requestSingleInstanceLock()) {
     if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
   app.whenReady().then(() => {
+    // The installed app has no menu, so Electron's default shortcuts (Ctrl+R reload,
+    // Ctrl+Shift+I developer tools) can't interrupt a write. Copy/paste in text boxes still work.
+    if (app.isPackaged) Menu.setApplicationMenu(null);
     createWindow();
     updater.init({
       log,
@@ -90,14 +93,17 @@ function createWindow() {
   win.on('unresponsive', () => log('warn', 'window unresponsive'));
 
   // don't let the window close half way through writing to the gauge
-  win.on('close', (e) => {
-    if (writesInFlight > 0) {
+  let forceClose = false;
+  win.on('close', async (e) => {
+    if (writesInFlight > 0 && !forceClose) {
       e.preventDefault();
-      dialog.showMessageBox(win, {
-        type: 'warning', title: APP_NAME, buttons: ['OK'],
+      // a stuck USB drive could keep a write pending forever, so allow quitting anyway
+      const r = await dialog.showMessageBox(win, {
+        type: 'warning', title: APP_NAME, buttons: ['Wait', 'Close anyway'], defaultId: 0, cancelId: 0,
         message: 'Still writing to the gauge.',
-        detail: 'Please wait a few seconds for it to finish, then close the app.',
+        detail: 'Please wait a few seconds for it to finish. Closing now may leave a file on the gauge half written.',
       });
+      if (r.response === 1) { forceClose = true; log('warn', 'closed during a gauge write'); win.close(); }
     }
   });
 }
@@ -165,6 +171,37 @@ async function writeVerified(target, bytes) {
   }
 }
 
+/**
+ * Replace a file on the gauge without ever leaving it half written: write a temporary copy
+ * next to it, check it, then swap it in. If the drive is too full for a second copy, write in
+ * place, and if that fails put the backup back.
+ */
+async function replaceOnGauge(target, bytes, backup) {
+  const tmp = path.join(path.dirname(target), `~${path.basename(target)}.new`);
+  try {
+    await writeVerified(tmp, bytes);
+    await fs.rename(tmp, target); // replaces the old file in one step
+    return;
+  } catch (e) {
+    await fs.unlink(tmp).catch(() => {});
+    if (e.code !== 'ENOSPC') throw e; // the original file hasn't been touched
+    log('warn', 'no room for a temporary copy, writing in place:', target);
+  }
+  try {
+    await writeVerified(target, bytes);
+  } catch (e) {
+    if (!backup) throw e;
+    try {
+      await fs.writeFile(target, await fs.readFile(backup));
+      log('info', 'write failed, previous file put back:', target);
+    } catch (e2) {
+      log('error', 'could not put the previous file back', e2);
+      throw new UserError(`${friendly(e, 'Writing to the gauge')} The previous ${path.basename(target)} could not be put back either; a copy is saved at ${backup}.`);
+    }
+    throw e;
+  }
+}
+
 // ---------- gauge drive detection ----------
 // The gauge enumerates as a USB mass-storage drive holding Setup.bin / App.bin /
 // RaceSense.CSV / ReadMe.txt (see firmware ReadMe). Only *removable* drives are looked at:
@@ -172,25 +209,29 @@ async function writeVerified(target, bytes) {
 // could otherwise hang every scan, and a backup folder on a hard disk could be mistaken for
 // the gauge).
 const MARKERS = ['Setup.bin', 'App.bin', 'RaceSense.CSV'];
-const README_MAX = 64 * 1024;
 
 const run = (cmd, args, ms) => new Promise((resolve, reject) => {
   execFile(cmd, args, { windowsHide: true, timeout: ms }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
 });
 
-let driveCache = { letters: '', removable: [] };
-/** Removable drive roots, e.g. ['E:\\']. Drive types are looked up only when the set of letters changes. */
+let driveCache = { letters: '', removable: [], at: 0 };
+/**
+ * Removable drive roots, e.g. ['E:\\']. Drive types are looked up when the set of letters
+ * changes, and again every 15 s while none were found (Windows can report a new drive's type
+ * a moment after its letter appears).
+ */
 async function removableDrives() {
   if (process.platform !== 'win32') return [];
   const out = await run('fsutil', ['fsinfo', 'drives'], 3000);
   const letters = (out.match(/[A-Z]:\\/gi) || []).map((s) => s.toUpperCase()).sort().join(',');
-  if (letters !== driveCache.letters) {
+  const stale = !driveCache.removable.length && Date.now() - driveCache.at > 15000;
+  if (letters !== driveCache.letters || stale) {
     // DriveType 2 = removable (language-independent, unlike fsutil's text)
     const json = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" | Select-Object -ExpandProperty DeviceID | ConvertTo-Json -Compress'], 15000);
-    let ids = [];
-    try { ids = [].concat(JSON.parse(json.trim() || '[]')); } catch { ids = []; }
-    driveCache = { letters, removable: ids.filter((d) => /^[A-Z]:$/i.test(d)).map((d) => `${d.toUpperCase()}\\`) };
+    let ids;
+    try { ids = [].concat(JSON.parse(json.trim() || '[]')); } catch { return []; } // unreadable: try again next poll
+    driveCache = { letters, removable: ids.filter((d) => typeof d === 'string' && /^[A-Z]:$/i.test(d)).map((d) => `${d.toUpperCase()}\\`), at: Date.now() };
   }
   return driveCache.removable;
 }
@@ -208,10 +249,26 @@ async function readHead(p, max) {
   } finally { await fh.close(); }
 }
 
+// A drive that doesn't answer is left alone for a while: a timed-out check keeps running in
+// the background, and polling it every 3 s would tie up Node's file threads.
+const stalledUntil = new Map();
+
 async function probeDrive(root) {
-  if (!(await exists(root, 800))) return null;
+  if ((stalledUntil.get(root) || 0) > Date.now()) return null;
+  try {
+    await withTimeout(fs.access(root), 800);
+  } catch (e) {
+    if (e.code === 'ETIMEDOUT') stalledUntil.set(root, Date.now() + 30000);
+    return null;
+  }
+  stalledUntil.delete(root);
   const found = [];
   for (const m of MARKERS) if (await exists(path.join(root, m))) found.push(m);
+  // a real gauge's Setup.bin is always 2048 bytes; a USB stick with other files named the same isn't the gauge
+  if (found.includes('Setup.bin')) {
+    const st = await withTimeout(fs.stat(path.join(root, 'Setup.bin')), 1500).catch(() => null);
+    if (!st || st.size !== SetupBin.SIZE) found.splice(found.indexOf('Setup.bin'), 1);
+  }
   try {
     const txt = await withTimeout(readHead(path.join(root, 'ReadMe.txt'), 4096), 1500);
     if (txt.includes('RaceSense') || txt.includes('Setting Time and Date')) found.push('ReadMe.txt');
@@ -267,6 +324,8 @@ async function backupFromGauge(file, label) {
 /** Track writes in progress so the window can't be closed half way through one. */
 let writesInFlight = 0;
 async function tracked(fn) {
+  // one gauge write at a time, enforced here (not just in the window, which can be reloaded)
+  if (writesInFlight > 0) throw new UserError('Another gauge operation is still running. Wait for it to finish and try again.');
   writesInFlight++;
   try { return await fn(); } finally { writesInFlight--; }
 }
@@ -280,7 +339,9 @@ handle('gauge:readSetup', 'Reading the gauge', async (_e, root) => {
   const g = await requireGauge(checkRoot(root));
   const buf = await fs.readFile(path.join(g.root, 'Setup.bin'));
   const check = SetupBin.inspect(buf);
-  if (!check.ok) throw new UserError(`The gauge's Setup.bin looks damaged. ${check.warnings.join(' ')}`);
+  if (!check.ok) {
+    throw new UserError(`The gauge's Setup.bin looks damaged. ${check.warnings.join(' ')} Write a fresh setup from this app, or use Open to load a backup from ${path.join(app.getPath('userData'), 'backups')}.`);
+  }
   return { config: SetupBin.decode(buf), warnings: check.warnings };
 });
 
@@ -289,28 +350,26 @@ handle('gauge:writeSetup', 'Writing to the gauge', (_e, cfg, root) => tracked(as
   const bytes = SetupBin.encode(cfg);
   const target = path.join(g.root, 'Setup.bin');
   const backup = await backupFromGauge(target, 'Setup');
-  await writeVerified(target, bytes);
+  await replaceOnGauge(target, bytes, backup);
   log('info', 'setup written to', g.root, 'backup', backup || '(none)');
   return { root: g.root, bytes: bytes.length, backup };
 }));
 
 // The gauge ReadMe: "Setting Time and Date: On a PC save this file". The gauge takes its
-// clock from ReadMe.txt's saved time, so we rewrite the file unchanged and stamp it now.
+// clock from ReadMe.txt's saved time, so we only stamp that time; the contents aren't touched.
 handle('gauge:setClock', 'Setting the gauge clock', (_e, root) => tracked(async () => {
   const g = await requireGauge(checkRoot(root));
   const p = path.join(g.root, 'ReadMe.txt');
-  let content;
   try {
-    const st = await fs.stat(p);
-    if (st.size > README_MAX) throw new UserError('ReadMe.txt on the gauge is unexpectedly large, so it was left alone.');
-    content = await fs.readFile(p);
+    await fs.stat(p);
   } catch (e) {
     if (e.code === 'ENOENT') throw new UserError('ReadMe.txt is missing from the gauge drive, so the clock cannot be set this way.');
     throw e;
   }
-  await writeVerified(p, content);
   const now = new Date();
   await fs.utimes(p, now, now);
+  const st = await fs.stat(p);
+  if (Math.abs(st.mtimeMs - now.getTime()) > 5000) throw new UserError('The gauge drive did not accept the new time. Unplug and reconnect the gauge, then try again.');
   log('info', 'clock set via ReadMe.txt at', now.toISOString());
   return { time: now.toISOString() };
 }));
@@ -391,8 +450,8 @@ handle('firmware:install', 'Installing firmware', (_e, root) => tracked(async ()
   const problem = checkFirmware(buf);
   if (problem) throw new UserError(`This doesn't look like a RaceSense firmware package. ${problem}`);
   const target = path.join(g.root, 'App.bin');
-  await backupFromGauge(target, 'App');
-  await writeVerified(target, buf);
+  const backup = await backupFromGauge(target, 'App');
+  await replaceOnGauge(target, buf, backup);
   log('info', 'firmware copied', path.basename(pickedFirmware), buf.length);
   return { root: g.root, bytes: buf.length };
 }));

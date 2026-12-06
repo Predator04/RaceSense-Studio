@@ -22,7 +22,7 @@
       fix: 'Charge the gauge over USB.' },
     { text: 'NFC CRC Error!', level: 'fault', sure: false,
       meaning: 'A 4 KB block read from the gauge\'s internal memory chip failed its CRC-32 checksum check, even after several retries. Stored data is corrupt or the chip could not be read.',
-      fix: 'Try Factory reset from the gauge Setup menu, then reinstall the firmware. If it persists, the memory chip may be faulty.' },
+      fix: 'Copy RaceSense.CSV off the gauge first: a Factory reset (gauge Setup menu) clears its settings and stored readings. Then try the Factory reset and reinstall the firmware. If it persists, the memory chip may be faulty.' },
     { text: 'Please set clock', level: 'warn', sure: true,
       meaning: 'The gauge clock has not been set (or lost its time).',
       fix: 'Use "Set gauge clock" on the Device page, or open ReadMe.txt on the gauge drive in Notepad and click Save.' },
