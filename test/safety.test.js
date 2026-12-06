@@ -1,0 +1,67 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const S = require('../src/shared/setupbin.js');
+const M = require('../src/shared/gaugemessages.js');
+
+test('normalize turns junk into a valid default config', () => {
+  for (const junk of [null, undefined, 42, 'x', [], { global: 5, presets: 'no' }]) {
+    const c = S.normalize(junk);
+    assert.equal(c.presets.length, S.MAX_PRESETS);
+    assert.equal(c.global.sessionLabels.length, 8);
+    assert.equal(S.encode(c).length, S.SIZE);
+  }
+});
+
+test('normalize clamps out-of-range and wrong-type values', () => {
+  const c = S.normalize({
+    global: { brightness: 'nuclear', limitPresets: 99, sessionLabels: ['TOOLONG', 7, null] },
+    presets: [{ units: 'furlongs', carNumber: 900, startTyre: -3, targetsPsi: { RF: 500, RR: -1, LR: NaN, LF: 'x' } }],
+  });
+  assert.equal(c.global.brightness, 'medium');
+  assert.equal(c.global.limitPresets, 7);
+  assert.deepEqual(c.global.sessionLabels.slice(0, 3), ['TOOL', '7', '']);
+  const p = c.presets[0];
+  assert.equal(p.units, 'psi');
+  assert.equal(p.carNumber, 255);
+  assert.equal(p.startTyre, 0);
+  assert.equal(p.targetsPsi.RF, 99.9);
+  assert.equal(p.targetsPsi.RR, 4);
+  assert.equal(p.targetsPsi.LR, 30);
+  assert.equal(p.targetsPsi.LF, 30);
+});
+
+test('targets at the edge of every unit range survive encode/decode unchanged', () => {
+  for (const unit of S.UNITS) {
+    for (const v of [S.RANGE[unit].min, S.RANGE[unit].max]) {
+      const c = S.defaultConfig();
+      c.presets[0].units = unit;
+      c.presets[0].targetsPsi = { RF: S.toPsi(v, unit), RR: S.toPsi(v, unit), LR: S.toPsi(v, unit), LF: S.toPsi(v, unit) };
+      const back = S.decode(S.encode(c)).presets[0];
+      const got = S.fromPsi(back.targetsPsi.RF, unit);
+      assert.ok(Math.abs(got - v) < 1e-3, `${unit} ${v} came back as ${got}`);
+    }
+  }
+});
+
+test('inspect flags files that are not RaceSense setups', () => {
+  assert.equal(S.inspect(new Uint8Array(100)).ok, false);
+  assert.ok(S.inspect(new Uint8Array(S.SIZE)).warnings.some((w) => /empty/.test(w)));
+  const good = S.encode(S.defaultConfig());
+  assert.deepEqual(S.inspect(good), { ok: true, warnings: [] });
+  const bad = good.slice(); bad[5] = 1;
+  assert.ok(S.inspect(bad).warnings.length > 0);
+});
+
+test('gauge step and fault decoding', () => {
+  assert.equal(M.step('46').name, 'Checking pressure sensor');
+  assert.equal(M.step('LAST 4C').code, 0x4c);
+  assert.equal(M.step('zz'), null);
+  assert.equal(M.step('4G'), null); // partial hex is rejected, not read as 4
+  assert.equal(M.faults('FF').value, 0xff); // a bare FF is the value FF, not "F" + "F"
+  assert.equal(M.faults('F03').value, 3);
+  assert.equal(M.step('99').name, 'Unknown step');
+  const f = M.faults('F03');
+  assert.deepEqual(f.known.map((x) => x.bit), [1, 2]);
+  assert.equal(f.unknown, 0);
+  assert.equal(M.faults('80').unknown, 0x80);
+});

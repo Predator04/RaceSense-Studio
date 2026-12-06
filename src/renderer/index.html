@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'" />
+  <title>RaceSense Studio</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">RS</div>
+      <div>
+        <div class="brand-name">RaceSense <span>Studio</span></div>
+        <div class="brand-sub">Tyre gauge setup · <span id="appVersion" class="version">v…</span></div>
+      </div>
+    </div>
+
+    <div class="status">
+      <div class="pill" id="gaugePill"><span class="dot"></span><span id="gaugeText">Looking for gauge…</span></div>
+      <div class="battery" id="battery" title="The gauge firmware doesn't report battery level over USB yet">
+        <div class="battery-body"><div class="battery-fill" id="batteryFill"></div></div>
+        <span id="batteryText">—%</span>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn ghost" id="btnOpen" title="Open a Setup.bin from this PC">Open</button>
+      <button class="btn ghost" id="btnSave" title="Save Setup.bin to this PC">Save</button>
+      <button class="btn ghost" id="btnRead" title="Read the setup currently on the gauge">Read gauge</button>
+      <button class="btn primary" id="btnWrite">Write to gauge</button>
+    </div>
+  </header>
+
+  <nav class="presets" id="presetBar" aria-label="Presets"></nav>
+
+  <div class="layout">
+    <aside class="sidebar" id="sidebar">
+      <button class="nav active" data-section="pressure"><span class="ico">◉</span>Pressure</button>
+      <button class="nav" data-section="temperature"><span class="ico">♨</span>Temperature</button>
+      <button class="nav" data-section="gauge"><span class="ico">⟳</span>Measuring</button>
+      <button class="nav" data-section="display"><span class="ico">▣</span>Display</button>
+      <button class="nav" data-section="sessions"><span class="ico">≡</span>Sessions</button>
+      <button class="nav" data-section="device"><span class="ico">⚡</span>Device</button>
+      <button class="nav" data-section="help"><span class="ico">?</span>Gauge messages</button>
+      <div class="sidebar-foot">
+        <div class="hint"><b>Per preset</b> settings change with the tab above. <b>Global</b> settings apply to every preset.</div>
+      </div>
+    </aside>
+
+    <main class="content" id="content"></main>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <dialog id="confirm">
+    <form method="dialog">
+      <h3 id="confirmTitle"></h3>
+      <p id="confirmBody"></p>
+      <menu>
+        <button class="btn ghost" value="cancel">Cancel</button>
+        <button class="btn primary" value="ok" id="confirmOk">Continue</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <script src="../shared/setupbin.js"></script>
+  <script src="../shared/gaugemessages.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

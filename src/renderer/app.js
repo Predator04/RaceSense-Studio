@@ -1,0 +1,692 @@
+/* RaceSense Studio renderer. State lives in `cfg` (SetupBin config shape). */
+(() => {
+  'use strict';
+  const S = window.SetupBin;
+  const api = window.gaugeAPI;
+  const $ = (sel, el = document) => el.querySelector(sel);
+
+  const M = window.GaugeMessages;
+
+  // ---------- global error catching ----------
+  const errMsg = (e) => String((e && e.message) || e || 'Unknown error');
+  window.addEventListener('error', (e) => {
+    api.log('error', `${e.message} @ ${e.filename}:${e.lineno}`);
+    toast(`Something went wrong: ${e.message}`, 'err');
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    api.log('error', `unhandled: ${errMsg(e.reason)}`);
+    toast(errMsg(e.reason), 'err');
+  });
+
+  const STORE = 'racesense.studio.v1';
+  let restoreProblem = false;
+  const saved = (() => {
+    try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { restoreProblem = true; return {}; }
+  })();
+
+  let cfg = S.normalize(saved.cfg);
+  let names = Array.isArray(saved.names) ? saved.names.map((n) => (typeof n === 'string' ? n.slice(0, 18) : '')) : [];
+  let active = 0;
+  let section = 'pressure';
+  let linkTyres = typeof saved.linkTyres === 'boolean' ? saved.linkTyres : true;
+  let gauge = null;
+  let firmware = null;
+  let appInfo = null;
+
+  const persist = () => {
+    try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, linkTyres })); }
+    catch (e) { api.log('error', `persist: ${errMsg(e)}`); toast('Could not save your changes on this PC. Use Save to keep a copy.', 'err'); }
+  };
+
+  /**
+   * Run an async action with its button disabled and errors shown as a toast.
+   * `gaugeOp` actions touch the gauge drive and never run at the same time as each other.
+   */
+  let gaugeOpRunning = false;
+  async function busy(btn, fn, { gaugeOp = false } = {}) {
+    if (btn && btn.dataset.busy) return;
+    if (gaugeOp && gaugeOpRunning) { toast('Wait for the current gauge operation to finish.', 'warn'); return; }
+    const wasDisabled = btn ? btn.disabled : false;
+    if (gaugeOp) gaugeOpRunning = true;
+    if (btn) { btn.dataset.busy = '1'; btn.disabled = true; btn.classList.add('busy'); btn.setAttribute('aria-busy', 'true'); }
+    try { return await fn(); }
+    catch (e) { toast(errMsg(e), 'err'); }
+    finally {
+      if (gaugeOp) gaugeOpRunning = false;
+      if (btn) { delete btn.dataset.busy; btn.classList.remove('busy'); btn.removeAttribute('aria-busy'); btn.disabled = wasDisabled; }
+      refreshButtons();
+    }
+  }
+  const preset = () => cfg.presets[active];
+  const presetName = (i) => names[i] || (cfg.presets[i].carNumber ? `Car ${cfg.presets[i].carNumber}` : `Preset ${i + 1}`);
+
+  // ---------- small DOM helpers ----------
+  function h(tag, attrs = {}, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') el.className = v;
+      else if (k === 'style') el.style.cssText = v; // CSSOM, allowed by the CSP (style attributes are not)
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (v === true) el.setAttribute(k, '');
+      else if (v !== false && v != null) el.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+    return el;
+  }
+
+  function toast(msg, kind = 'ok') {
+    const t = $('#toast');
+    t.textContent = msg;
+    t.className = `toast show ${kind}`;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => (t.className = 'toast'), kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
+  }
+
+  function confirmBox(title, body, okText = 'Continue') {
+    const d = $('#confirm');
+    $('#confirmTitle').textContent = title;
+    $('#confirmBody').textContent = body;
+    $('#confirmOk').textContent = okText;
+    d.returnValue = '';
+    if (d.open) d.close();
+    d.showModal();
+    return new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+  }
+
+  function changed(rerender = false) {
+    persist();
+    if (rerender) render();
+  }
+
+  // ---------- controls ----------
+  function seg(options, value, onPick, disabled = false) {
+    const el = h('div', { class: 'seg' });
+    for (const [val, label] of options) {
+      const b = h('button', { class: val === value ? 'on' : '', disabled, 'aria-pressed': String(val === value) }, label);
+      b.addEventListener('click', () => {
+        el.querySelectorAll('button').forEach((x) => { x.classList.remove('on'); x.setAttribute('aria-pressed', 'false'); });
+        b.classList.add('on');
+        b.setAttribute('aria-pressed', 'true');
+        onPick(val);
+      });
+      el.append(b);
+    }
+    return el;
+  }
+
+  function decimals(step) { return String(step).includes('.') ? String(step).split('.')[1].length : 0; }
+
+  /** slider with live number box. opts: name, min, max, step, value, unit, cls, onInput, ticks, range */
+  function slider(opts) {
+    const dp = decimals(opts.step);
+    const range = h('input', { type: 'range', min: opts.min, max: opts.max, step: opts.step, class: opts.cls || '', 'aria-label': opts.name || '' });
+    const box = h('input', { type: 'text', inputmode: 'decimal', 'aria-label': `${opts.name || 'Value'} (${opts.unit || 'number'})` });
+    const snap = (v) => +(Math.round((v - opts.min) / opts.step) * opts.step + opts.min).toFixed(dp);
+    const pct = (v) => ((v - opts.min) / (opts.max - opts.min)) * 100;
+    const show = (v) => {
+      range.value = v;
+      range.style.setProperty('--pct', `${pct(v)}%`);
+      box.value = opts.format ? opts.format(v) : Number(v).toFixed(dp);
+      if (ticks) ticks.querySelectorAll('span').forEach((s, i) => s.classList.toggle('on', i === Math.round(v)));
+    };
+    const clamp = (v) => Math.min(Math.max(v, opts.min), opts.max);
+    range.addEventListener('input', () => { const v = +range.value; show(v); opts.onInput(v); });
+    range.addEventListener('change', () => opts.onCommit && opts.onCommit());
+    box.addEventListener('change', () => {
+      const raw = parseFloat(String(box.value).replace(',', '.'));
+      if (!Number.isFinite(raw)) { toast(`Enter a number between ${opts.min} and ${opts.max}`, 'warn'); return show(+range.value); }
+      const v = snap(clamp(raw));
+      if (clamp(raw) !== raw) toast(`Limited to ${opts.min}–${opts.max}${opts.unit ? ' ' + opts.unit : ''}`, 'warn');
+      show(v); opts.onInput(v); opts.onCommit && opts.onCommit();
+    });
+    const ticks = opts.ticks ? h('div', { class: 'ticks' }, opts.ticks.map((t) => h('span', {}, t))) : null;
+    const head = opts.name ? h('div', { class: 'slider-head' }, h('span', { class: 'name' }, opts.name),
+      h('span', { class: 'range' }, opts.rangeText || `${opts.min}–${opts.max} ${opts.unit || ''}`)) : null;
+    const wrap = h('div', { class: 'slider-wrap' }, head,
+      h('div', { class: 'slider' }, range, opts.ticks ? h('span') : h('div', { class: 'num-box' }, box, h('span', { class: 'unit' }, opts.unit || ''))),
+      ticks);
+    show(opts.value);
+    wrap.setValue = show;
+    return wrap;
+  }
+
+  const row = (label, sub, control) => h('div', { class: 'row' }, h('div', { class: 'label' }, label, sub ? h('small', {}, sub) : null), control);
+  const card = (cls, title, desc, ...body) => h('section', { class: `card ${cls}` }, h('h3', {}, h('span', { class: 'tag' }), title), desc ? h('p', { class: 'desc' }, desc) : null, ...body);
+  const title = (t, scope) => h('div', { class: 'section-title' }, h('h2', {}, t),
+    h('span', { class: `scope ${scope === 'preset' ? 'preset' : ''}`, 'data-scope': scope }, scope === 'preset' ? `Preset · ${presetName(active)}` : 'Global'));
+  const refreshTitle = () => {
+    const s = document.querySelector('[data-scope="preset"]');
+    if (s) s.textContent = `Preset · ${presetName(active)}`;
+  };
+
+  const UNIT_LABEL = { psi: 'psi', bar: 'bar', kPa: 'kPa', kgf: 'kg/cm²' };
+
+  // ---------- sections ----------
+  function sectionPressure() {
+    const p = preset();
+    const u = p.units;
+    const R = S.RANGE[u];
+    const sliders = {};
+    const wheels = {};
+
+    // Linking only applies while all four targets are equal, so reading a gauge with
+    // different targets never flattens them by accident.
+    const TY = ['RF', 'RR', 'LF', 'LR'];
+    const allEqual = () => TY.every((k) => Math.abs(p.targetsPsi[k] - p.targetsPsi.RF) < 1e-6);
+    let linked = linkTyres && allEqual();
+    const setTyre = (t, v) => {
+      const psi = S.toPsi(v, u);
+      const targets = linked ? TY : [t];
+      for (const k of targets) {
+        p.targetsPsi[k] = psi;
+        if (k !== t) sliders[k].setValue(v);
+      }
+      Object.values(wheels).forEach((w) => w.classList.remove('hl'));
+      targets.forEach((k) => wheels[k].classList.add('hl'));
+    };
+    const tyreSlider = (t, label) => {
+      sliders[t] = slider({
+        name: label, min: R.min, max: R.max, step: R.step, unit: UNIT_LABEL[u],
+        value: +S.fromPsi(p.targetsPsi[t], u).toFixed(decimals(R.step)),
+        cls: 'press', onInput: (v) => setTyre(t, v), onCommit: () => changed(),
+      });
+      return sliders[t];
+    };
+
+    const car = h('div', { class: 'car' });
+    for (const t of ['LF', 'RF', 'LR', 'RR']) {
+      wheels[t] = h('div', { class: `wheel w-${t.toLowerCase()}` + (S.START_TYRE[p.startTyre] === t && p.gaugeMode !== 'twoTyres' ? ' start' : '') });
+      car.append(wheels[t]);
+    }
+    car.append(h('div', { class: 'dir' }, p.direction === 'CW' ? '↻' : '↺'));
+
+    const link = h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: linked,
+      onchange: async (e) => {
+        const box = e.target;
+        if (box.checked && !allEqual()) {
+          const v = S.fromPsi(p.targetsPsi.RF, u).toFixed(decimals(R.step));
+          const ok = await confirmBox('Use one target for all tyres?', `The four targets are different. Turning this on sets all four to the right-front value (${v} ${UNIT_LABEL[u]}).`, 'Set all four');
+          if (!ok) { box.checked = false; return; }
+          TY.forEach((k) => { p.targetsPsi[k] = p.targetsPsi.RF; sliders[k].setValue(+v); });
+          changed();
+        }
+        linked = box.checked; linkTyres = box.checked; persist();
+      } }), h('span', { class: 'track' }), 'Same target for all four tyres');
+
+    return [
+      title('Pressure', 'preset'),
+      h('div', { class: 'grid' },
+        card('press wide', 'Target pressures', 'The pressure each tyre should be set to. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your targets.',
+          h('div', { class: 'tyres' },
+            h('div', { class: 'tyre-col' }, tyreSlider('LF', 'Left front'), tyreSlider('LR', 'Left rear')),
+            car,
+            h('div', { class: 'tyre-col' }, tyreSlider('RF', 'Right front'), tyreSlider('RR', 'Right rear'))),
+          h('div', { class: 'link-row' }, link, h('span', { class: 'range' }, `Allowed ${R.min}–${R.max} ${UNIT_LABEL[u]}`))),
+        card('press', 'Units', 'Pressure units shown on the gauge for this preset.',
+          row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => { p.units = v; changed(true); }))),
+        card('press', 'Readout', 'How pressures appear on the gauge screen.',
+          row('Show as', 'Actual pressure, or the difference from target', seg([['actual', 'Actual'], ['offset', 'Offset']], p.display, (v) => { p.display = v; changed(); })),
+          row('Resolution', 'High shows an extra decimal', seg([['normal', 'Normal'], ['high', 'High']], p.displayResolution, (v) => { p.displayResolution = v; changed(); }))),
+      ),
+    ];
+  }
+
+  function sectionTemperature() {
+    const p = preset();
+    const g = cfg.global;
+    return [
+      title('Temperature', 'preset'),
+      h('div', { class: 'grid' },
+        card('temp', 'Units', 'Temperature units on the gauge. Applies to every preset.',
+          row('Temperature units', 'Global', seg([['C', '°C'], ['F', '°F']], g.tempUnits, (v) => { g.tempUnits = v; changed(); }))),
+        card('temp', 'Tyre probe', 'Where each tyre temperature run starts across the tread.',
+          row('Start measuring at', 'Inner or outer edge of the tread', seg([['in', 'Inner'], ['out', 'Outer']], p.tempStart, (v) => { p.tempStart = v; changed(); }))),
+        card('temp', 'Track temperature', 'When the gauge asks for the track temperature.',
+          row('Record track temp', null, seg([['user', 'Manual'], ['start', 'At start'], ['end', 'At end']], p.trackTemp, (v) => { p.trackTemp = v; changed(); }))),
+      ),
+    ];
+  }
+
+  function sectionGauge() {
+    const p = preset();
+    const two = p.gaugeMode === 'twoTyres';
+    const startOpts = two ? [[0, 'Front'], [1, 'Rear']] : [[0, 'RF'], [1, 'RR'], [2, 'LR'], [3, 'LF']];
+    // a file may hold a 2-tyre start value we haven't mapped; show it rather than nothing
+    if (two && p.startTyre > 1) startOpts.push([p.startTyre, `Other (${p.startTyre})`]);
+    return [
+      title('Measuring', 'preset'),
+      h('div', { class: 'grid' },
+        card('disp', 'Car', 'Identifies the car in the gauge log (RaceSense.CSV).',
+          slider({ name: 'Car number', min: 0, max: 255, step: 1, value: p.carNumber, unit: '#',
+            onInput: (v) => { p.carNumber = Math.round(v); }, onCommit: () => { changed(); renderPresets(); refreshTitle(); } })),
+        card('disp', 'Mode', 'How many tyres the gauge walks through.',
+          row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tyres'], ['twoTyres', '2 tyres']], p.gaugeMode, (v) => {
+            p.gaugeMode = v; if (v === 'twoTyres') p.startTyre = Math.min(p.startTyre, 1); changed(true);
+          }))),
+        card('disp', 'Tyre sequence', 'Which tyre comes first and which way round the car you walk.',
+          row('Start tyre', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
+          row('Direction', two ? 'Not used in 2-tyre mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Anticlockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
+        card('disp', 'Measurement order', 'What the gauge asks for at each tyre.',
+          row('Order', null, seg([['pressuresWithTemps', 'P + T'], ['pressuresFirst', 'P first'], ['tempsFirst', 'T first'], ['pressuresOnly', 'P only'], ['tempsOnly', 'T only']], p.ordering, (v) => { p.ordering = v; changed(); }))),
+        card('disp', 'Tyre labels', 'Extra tags recorded with each set of readings.',
+          row('Labels', null, seg([['none', 'None'], ['hotCold', 'Hot / cold'], ['setNo', '+ Set no.'], ['liners', '+ Liners']], p.tyreLabels, (v) => { p.tyreLabels = v; changed(); }))),
+      ),
+    ];
+  }
+
+  function sectionDisplay() {
+    const g = cfg.global;
+    const bi = S.BRIGHTNESS.indexOf(g.brightness);
+    const preview = h('div', { class: `oled ${g.brightness}` },
+      h('div', { class: 'big' }, 'RF 30.0 PSI'),
+      h('div', { class: 'small' }, h('span', {}, g.dateFormat === 'mdy' ? '12/05/2026' : g.dateFormat === 'ymd' ? '2026/12/05' : '05/12/2026'),
+        h('span', {}, `TRK 21${g.tempUnits === 'F' ? '°F' : '°C'}`)));
+    return [
+      title('Display', 'global'),
+      h('div', { class: 'grid' },
+        card('disp', 'Screen', 'OLED brightness for every preset. Lower saves battery.',
+          slider({ name: 'Brightness', min: 0, max: 2, step: 1, value: bi, ticks: ['Low', 'Medium', 'Bright'], rangeText: '',
+            onInput: (v) => { g.brightness = S.BRIGHTNESS[v]; preview.className = `oled ${g.brightness}`; }, onCommit: () => changed() }),
+          h('div', { style: 'margin-top:16px' }, preview)),
+        card('disp', 'Date', 'Date format used on screen and in the log.',
+          row('Date format', null, seg([['dmy', 'dd/mm/yyyy'], ['mdy', 'mm/dd/yyyy'], ['ymd', 'yyyy/mm/dd']], g.dateFormat, (v) => { g.dateFormat = v; changed(true); }))),
+      ),
+    ];
+  }
+
+  function sectionSessions() {
+    const g = cfg.global;
+    const inputs = g.sessionLabels.map((lab, i) => {
+      const inp = h('input', { maxlength: 4, value: lab, placeholder: '—' });
+      inp.addEventListener('input', () => {
+        const clean = inp.value.toUpperCase().replace(/[^A-Z0-9 +\-]/g, '');
+        if (clean !== inp.value) {
+          // keep the cursor where the user is typing
+          const pos = Math.max(0, (inp.selectionStart || 0) - (inp.value.length - clean.length));
+          inp.value = clean;
+          inp.setSelectionRange(pos, pos);
+        }
+        g.sessionLabels[i] = inp.value;
+        markEnds(); persist();
+      });
+      return inp;
+    });
+    const markEnds = () => {
+      const end = g.sessionLabels.findIndex((s) => !s);
+      inputs.forEach((inp, i) => inp.classList.toggle('end', end !== -1 && i > end));
+    };
+    markEnds();
+    return [
+      title('Sessions', 'global'),
+      h('div', { class: 'grid' },
+        card('disp wide', 'Session labels', 'Up to 8 session names (max 4 characters). The first blank label ends the list on the gauge.',
+          h('div', { class: 'labels' }, inputs.map((inp, i) => h('div', { class: 'lab' }, h('small', {}, `Session ${i + 1}`), inp))))),
+    ];
+  }
+
+  const baseName = (p) => String(p || '').split(/[\\/]/).pop();
+
+  function sectionDevice() {
+    const fwInfo = h('div');
+    const installBtn = h('button', { class: 'btn primary' }, 'Install on gauge');
+    const renderFw = () => {
+      fwInfo.replaceChildren(firmware
+        ? h('dl', { class: 'kv' },
+            h('dt', {}, 'File'), h('dd', {}, baseName(firmware.path)),
+            h('dt', {}, 'Size'), h('dd', {}, `${firmware.size.toLocaleString()} bytes`),
+            h('dt', {}, 'Version'), h('dd', {}, firmware.version || 'unknown'),
+            h('dt', {}, 'Check'), h('dd', { class: firmware.looksValid ? 'good' : 'bad' },
+              firmware.looksValid ? '✓ Looks like a RaceSense package' : `✗ ${firmware.problem || 'Not a RaceSense package'}`))
+        : h('p', { class: 'desc' }, 'No package selected.'));
+      installBtn.disabled = !firmware || !firmware.looksValid || !gauge || gaugeOpRunning;
+      installBtn.title = !gauge ? 'Connect the gauge first' : !firmware ? 'Choose a package first' : '';
+    };
+    installBtn.addEventListener('click', () => busy(installBtn, async () => {
+      const root = gauge && gauge.root;
+      const ok = await confirmBox('Install firmware? (experimental)',
+        `This copies ${baseName(firmware.path)} to the gauge on ${driveLabel(root)} as App.bin, the same way the original tool does. Keep the USB lead connected until the gauge finishes programming (a few seconds). Don't unplug it while it is working.`, 'Install');
+      if (!ok) return;
+      await api.installFirmware(root);
+      toast('Firmware copied. Wait for the gauge to finish programming.');
+    }, { gaugeOp: true }));
+    renderFw();
+
+    const pickBtn = h('button', { class: 'btn' }, 'Choose package…');
+    pickBtn.addEventListener('click', () => busy(pickBtn, async () => {
+      const r = await api.pickFirmware();
+      if (r) { firmware = r; renderFw(); if (!r.looksValid) toast(`Not a RaceSense firmware package: ${r.problem}`, 'warn'); }
+    }));
+
+    const clockBtn = h('button', { class: 'btn', disabled: !gauge, title: gauge ? '' : 'Connect the gauge first' }, 'Set gauge clock');
+    clockBtn.addEventListener('click', () => busy(clockBtn, async () => {
+      const r = await api.setGaugeClock(gauge && gauge.root);
+      toast(`Clock set to ${new Date(r.time).toLocaleString()}. Unplug the gauge to apply it.`);
+    }, { gaugeOp: true }));
+
+    const logBtn = h('button', { class: 'btn ghost' }, 'Show log file');
+    logBtn.addEventListener('click', () => busy(logBtn, () => api.openLog()));
+
+    return [
+      title('Device', 'global'),
+      h('div', { class: 'grid' },
+        card('disp', 'Gauge connection', 'The gauge appears as a USB drive when plugged in.',
+          h('dl', { class: 'kv' },
+            h('dt', {}, 'Status'), h('dd', { class: gauge && gauge.others.length ? 'bad' : '' },
+              !gauge ? 'Not connected' : gauge.others.length ? `More than one gauge drive found (${[gauge.root, ...gauge.others].map(driveLabel).join(', ')}). Unplug the others.` : 'Connected'),
+            h('dt', {}, 'Drive'), h('dd', {}, gauge ? driveLabel(gauge.root) : '—'),
+            h('dt', {}, 'Files'), h('dd', {}, gauge ? gauge.files.join(', ') : '—'))),
+        card('disp', 'Battery', null,
+          h('div', { class: 'note' }, 'Battery level will show in the top bar once the gauge reports it. The current gauge firmware (v1.44) shows battery warnings on its own screen but doesn\'t put the level in any file on its USB drive.')),
+        card('disp', 'Presets', 'How many presets the gauge lets you choose from. Use + on the tab bar to add one.',
+          slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: 'of 7',
+            onInput: (v) => { cfg.global.limitPresets = Math.round(v); }, onCommit: () => { active = Math.min(active, cfg.global.limitPresets - 1); changed(); renderPresets(); } })),
+        card('disp', 'Clock', 'The gauge takes its time and date from ReadMe.txt on its drive. This re-saves that file with the PC\'s current time, as the gauge\'s own ReadMe describes.',
+          h('div', { class: 'btn-row' }, clockBtn)),
+        card('disp', 'Firmware update', 'Install a firmware package from Fastmate Racing (e.g. firmware_144.bin). Experimental: the install method was worked out from the original tool and hasn\'t been tried on a gauge yet.',
+          fwInfo,
+          h('div', { class: 'btn-row' }, pickBtn, installBtn)),
+        card('disp', 'About', null,
+          h('dl', { class: 'kv' },
+            h('dt', {}, 'App'), h('dd', {}, appInfo ? `${appInfo.name} v${appInfo.version}` : '—'),
+            h('dt', {}, 'Built on'), h('dd', {}, appInfo ? `Electron ${appInfo.electron}` : '—'),
+            h('dt', {}, 'Setup format'), h('dd', {}, 'Setup.bin, 2048 bytes (gauge firmware v1.44)'),
+            h('dt', {}, 'Log file'), h('dd', { class: 'mono' }, appInfo ? appInfo.logFile : '—')),
+          h('div', { class: 'btn-row' }, logBtn)),
+        updateCard(),
+      ),
+    ];
+  }
+
+  // ---------- app updates (GitHub Releases) ----------
+  let update = { state: 'idle' };
+  function updateCard() {
+    const s = update;
+    const text = {
+      idle: 'Updates are checked automatically when the app starts.',
+      dev: 'Updates only work in the installed app (not when run from source).',
+      checking: 'Checking for updates…',
+      none: `You have the latest version${s.version ? ` (v${s.version})` : ''}.`,
+      available: `Version ${s.version} found. Downloading…`,
+      downloading: `Downloading v${s.version}: ${Math.round(s.percent || 0)}%`,
+      ready: `Version ${s.version} is ready. Restart to install it.`,
+      error: `Update check failed: ${s.error}`,
+    }[s.state] || '';
+    const checkBtn = h('button', { class: 'btn', disabled: ['checking', 'available', 'downloading', 'dev'].includes(s.state) }, 'Check for updates');
+    checkBtn.addEventListener('click', () => busy(checkBtn, () => api.checkForUpdates()));
+    const installBtn = s.state === 'ready'
+      ? h('button', { class: 'btn primary', onclick: () => busy(null, async () => {
+          if (gaugeOpRunning) { toast('Wait for the current gauge operation to finish.', 'warn'); return; }
+          if (await confirmBox('Restart and update?', `RaceSense Studio closes, installs v${s.version} and opens again. Your settings are kept.`, 'Restart now')) await api.installUpdate();
+        }) }, 'Restart and update')
+      : null;
+    return card('disp', 'App updates', null,
+      h('p', { class: `desc update-${s.state}`, role: 'status' }, text),
+      s.state === 'downloading' ? h('div', { class: 'progress' }, h('div', { class: 'bar', style: `width:${Math.round(s.percent || 0)}%` })) : null,
+      h('div', { class: 'btn-row' }, checkBtn, installBtn));
+  }
+
+  api.onUpdate((s) => {
+    const prev = update;
+    update = s || { state: 'idle' };
+    if (update.state === 'ready' && prev.state !== 'ready') toast(`RaceSense Studio v${update.version} is ready. Restart from Device › App updates.`, 'ok');
+    // progress events are frequent: only redraw on state change or every 5%
+    const step = (x) => Math.floor((x.percent || 0) / 5);
+    if (section === 'device' && (prev.state !== update.state || step(prev) !== step(update))) render();
+  });
+  api.updateStatus().then((s) => { if (s) update = s; }).catch(() => {});
+
+  function sectionHelp() {
+    // ----- code decoder -----
+    const out = h('div', { class: 'decode-out' });
+    const stepIn = h('input', { class: 'code-in', maxlength: 4, placeholder: '46' });
+    const fIn = h('input', { class: 'code-in', maxlength: 4, placeholder: '00' });
+    const sure = (x) => (x.sure ? null : h('span', { class: 'guess', title: 'Worked out from the surrounding firmware code, not seen directly' }, 'best guess'));
+    const decode = () => {
+      const rows = [];
+      if (stepIn.value.trim()) {
+        const s = M.step(stepIn.value);
+        rows.push(s
+          ? h('div', { class: 'decode-row' }, h('b', {}, `Step ${s.code.toString(16).toUpperCase()}: ${s.name}`), sure(s), h('p', {}, s.meaning))
+          : h('div', { class: 'decode-row bad' }, 'Step code must be a hex number, e.g. 46 or 4C.'));
+      }
+      if (fIn.value.trim()) {
+        const f = M.faults(fIn.value);
+        if (!f) rows.push(h('div', { class: 'decode-row bad' }, 'F code must be a hex number, e.g. 00 or 03.'));
+        else if (!f.value) rows.push(h('div', { class: 'decode-row' }, h('b', {}, 'F00: no faults recorded')));
+        else {
+          f.known.forEach((x) => rows.push(h('div', { class: 'decode-row' }, h('b', {}, `Fault ${x.bit.toString(16).padStart(2, '0').toUpperCase()}: ${x.name}`), sure(x), h('p', {}, x.meaning))));
+          if (f.unknown) rows.push(h('div', { class: 'decode-row' }, h('b', {}, `Fault bits ${f.unknown.toString(16).toUpperCase()}: not identified`), h('p', {}, 'Set by a part of the firmware we have not mapped yet.')));
+        }
+      }
+      out.replaceChildren(...(rows.length ? rows : [h('p', { class: 'desc' }, 'Type the number shown on the gauge.')]));
+    };
+    stepIn.addEventListener('input', decode);
+    fIn.addEventListener('input', decode);
+    decode();
+
+    const LEVEL = { fault: 'Fault', warn: 'Warning', info: 'Info' };
+    const ORDER = [0x40, 0x41, 0x42, 0x44, 0x45, 0x46, 0x4B, 0x4C, 0x4D, 0x43, 0x47, 0x48, 0x50, 0x51, 0x54, 0x55, 0x56];
+    const stepRows = ORDER.map((c) => [c, M.STEPS[c]]).filter(([, s]) => s)
+      .map(([c, s]) => h('tr', {}, h('td', { class: 'mono' }, Number(c).toString(16).toUpperCase()), h('td', {}, s.name, ' ', sure(s)), h('td', {}, s.meaning)));
+
+    return [
+      title('Gauge messages', 'global'),
+      h('div', { class: 'grid' },
+        card('disp wide', 'Decode a code', 'At start-up the gauge shows a step code in the bottom-right corner (e.g. 46). After a crash or fault it shows "LAST xx Fxx". Type the numbers here.',
+          h('div', { class: 'code-form' },
+            h('label', {}, 'LAST / step code', stepIn), h('label', {}, 'F code (optional)', fIn)),
+          out),
+        card('disp wide', 'Screen messages', 'Every message in gauge firmware v1.44, in plain English.',
+          h('div', { class: 'msg-list' }, M.MESSAGES.map((m) => h('div', { class: `msg ${m.level}` },
+            h('div', { class: 'msg-head' }, h('span', { class: 'oled-text' }, m.text), h('span', { class: `lvl ${m.level}` }, LEVEL[m.level]), sure(m)),
+            h('p', {}, m.meaning),
+            h('p', { class: 'fix' }, h('b', {}, 'What to do: '), m.fix))))),
+        card('disp wide', 'Start-up step codes', 'In start-up order. The gauge only shows codes on screen while it is starting; 50 means it started normally.',
+          h('table', { class: 'codes' }, h('thead', {}, h('tr', {}, h('th', {}, 'Code'), h('th', {}, 'Step'), h('th', {}, 'Meaning'))), h('tbody', {}, stepRows))),
+      ),
+    ];
+  }
+
+  const SECTIONS = { pressure: sectionPressure, temperature: sectionTemperature, gauge: sectionGauge, display: sectionDisplay, sessions: sectionSessions, device: sectionDevice, help: sectionHelp };
+
+  // ---------- preset tabs ----------
+  function renderPresets() {
+    const bar = $('#presetBar');
+    bar.replaceChildren();
+    const n = cfg.global.limitPresets;
+    bar.setAttribute('role', 'tablist');
+    for (let i = 0; i < n; i++) {
+      // the tab is a focusable element so presets can be picked and renamed from the keyboard
+      const tab = h('div', { class: `preset${i === active ? ' active' : ''}`, role: 'tab', tabindex: '0',
+        'aria-selected': String(i === active), title: 'Double-click or press F2 to rename' },
+        h('span', { class: 'num' }, `P${i + 1}`), h('span', { class: 'nm' }, presetName(i)));
+      const select = () => {
+        if (i === active) return; // don't rebuild the tabs, or a double-click would land on a removed tab
+        active = i;
+        bar.querySelectorAll('.preset').forEach((t, k) => { t.classList.toggle('active', k === i); t.setAttribute('aria-selected', String(k === i)); });
+        render();
+      };
+      tab.addEventListener('click', select);
+      tab.addEventListener('dblclick', () => renameTab(tab, i));
+      tab.addEventListener('keydown', (e) => {
+        if (e.target !== tab) return;
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(); }
+        if (e.key === 'F2') { e.preventDefault(); select(); renameTab(tab, i); }
+      });
+      if (n > 1) {
+        tab.append(h('button', { class: 'close', title: `Remove ${presetName(i)}`, 'aria-label': `Remove ${presetName(i)}`, onclick: async (e) => {
+          e.stopPropagation();
+          if (!(await confirmBox(`Remove ${presetName(i)}?`, 'Its settings are deleted and later presets move up one place.', 'Remove'))) return;
+          cfg.presets.splice(i, 1); cfg.presets.push(S.defaultPreset());
+          names.splice(i, 1);
+          cfg.global.limitPresets--;
+          if (i < active) active--; // keep the same preset selected after the ones above it shift up
+          active = Math.min(active, cfg.global.limitPresets - 1);
+          changed(); renderPresets(); render();
+        } }, '×'));
+      }
+      bar.append(tab);
+    }
+    const add = h('button', { class: 'add-preset', title: n >= S.MAX_PRESETS ? 'The gauge holds up to 7 presets' : 'Add preset', disabled: n >= S.MAX_PRESETS }, '+');
+    add.addEventListener('click', () => {
+      // new preset starts as a copy of the current one
+      const from = presetName(active);
+      cfg.presets[n] = JSON.parse(JSON.stringify(preset()));
+      names[n] = '';
+      cfg.global.limitPresets = n + 1;
+      active = n;
+      changed(); renderPresets(); render();
+      toast(`Added preset ${n + 1} (copied from ${from})`);
+    });
+    bar.append(add, h('span', { class: 'preset-hint' }, `${n} of ${S.MAX_PRESETS} · double-click a tab (or F2) to rename`));
+  }
+
+  function renameTab(tab, i) {
+    if (!tab.isConnected || tab.querySelector('input.rename')) return;
+    const inp = h('input', { class: 'rename', value: names[i] || '', placeholder: presetName(i), maxlength: 18, 'aria-label': `Name for preset ${i + 1}` });
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return; // Enter/Escape re-render the tabs, which also fires blur
+      finished = true;
+      if (save) { names[i] = inp.value.trim(); persist(); }
+      renderPresets();
+      if (save) refreshTitle();
+      const t = $('#presetBar').querySelectorAll('.preset')[i];
+      if (t) t.focus();
+    };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') finish(true);
+      if (e.key === 'Escape') finish(false);
+    });
+    inp.addEventListener('click', (e) => e.stopPropagation());
+    inp.addEventListener('blur', () => finish(true));
+    tab.querySelector('.nm').replaceWith(inp);
+    inp.focus(); inp.select();
+  }
+
+  const driveLabel = (root) => String(root || '').replace(/\\$/, '');
+
+  // ---------- main render ----------
+  function render() {
+    const content = $('#content');
+    const top = content.scrollTop;
+    try {
+      content.replaceChildren(...SECTIONS[section]());
+    } catch (e) {
+      api.log('error', `render ${section}: ${e && e.stack}`);
+      content.replaceChildren(h('section', { class: 'card disp' },
+        h('h3', {}, 'This page could not be shown'),
+        h('p', { class: 'desc' }, errMsg(e)),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => { section = 'pressure'; render(); } }, 'Back to Pressure'))));
+    }
+    content.scrollTop = top;
+    document.querySelectorAll('.nav').forEach((b) => b.classList.toggle('active', b.dataset.section === section));
+  }
+
+  document.querySelectorAll('.nav').forEach((b) => b.addEventListener('click', () => { section = b.dataset.section; $('#content').scrollTop = 0; render(); }));
+
+  // ---------- gauge status ----------
+  function refreshButtons() {
+    const usable = gauge && !gauge.others.length;
+    for (const id of ['#btnRead', '#btnWrite']) {
+      const b = $(id);
+      if (b.dataset.busy) continue;
+      b.disabled = !usable;
+      b.title = !gauge ? 'Connect the gauge first' : !usable ? 'More than one gauge drive is connected' : b.dataset.tip || '';
+    }
+    for (const id of ['#btnOpen', '#btnSave']) if (!$(id).dataset.busy) $(id).disabled = false;
+  }
+
+  /** The drive the user is looking at; main refuses the operation if it changed meanwhile. */
+  function targetRoot() {
+    if (!gauge) throw new Error('Tyre gauge not connected.');
+    if (gauge.others.length) throw new Error(`More than one gauge drive is connected (${[gauge.root, ...gauge.others].map(driveLabel).join(', ')}). Unplug the others first.`);
+    return gauge.root;
+  }
+
+  let pollFails = 0;
+  let polling = false;
+  async function pollGauge() {
+    if (polling) return;
+    polling = true;
+    const before = gauge ? `${gauge.root}|${gauge.others.join(',')}` : '';
+    try { gauge = await api.findGauge(); pollFails = 0; }
+    catch (e) {
+      gauge = null;
+      if (++pollFails === 3) toast(`Can't check for the gauge: ${errMsg(e)}`, 'err');
+    } finally { polling = false; }
+    const after = gauge ? `${gauge.root}|${gauge.others.join(',')}` : '';
+    const pill = $('#gaugePill');
+    pill.className = `pill ${gauge ? (gauge.others.length ? 'warn' : 'ok') : 'off'}`;
+    $('#gaugeText').textContent = !gauge ? 'Gauge not connected'
+      : gauge.others.length ? `${gauge.others.length + 1} gauge drives found` : `Gauge on ${driveLabel(gauge.root)}`;
+    refreshButtons();
+    if (pollGauge.started && before !== after) {
+      if (!before !== !after) toast(gauge ? `Gauge connected on ${driveLabel(gauge.root)}` : 'Gauge disconnected', gauge ? 'ok' : 'warn');
+      else if (gauge && gauge.others.length) toast('More than one gauge drive is connected. Unplug the others before reading or writing.', 'warn');
+      // don't rebuild the Device page mid-operation (that would re-enable its buttons)
+      if (section === 'device' && !gaugeOpRunning) render();
+    }
+    pollGauge.started = true;
+  }
+
+  function loadConfig(c, from, warnings) {
+    cfg = S.normalize(c);
+    // preset names are only stored on this PC; keep them (they're just labels for the tabs)
+    names = names.slice(0, cfg.global.limitPresets);
+    active = 0;
+    changed();
+    renderPresets(); render();
+    if (warnings && warnings.length) toast(`Loaded from ${from}, but: ${warnings.join(' ')}`, 'warn');
+    else toast(`Loaded setup from ${from}`);
+  }
+
+  $('#btnRead').dataset.tip = $('#btnRead').title;
+  $('#btnOpen').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const ok = await confirmBox('Open a setup file?', 'This replaces the settings in this window with the ones in the file. Use Save first if you want to keep the current ones.', 'Choose file…');
+    if (!ok) return;
+    const r = await api.loadSetupFile();
+    if (r) loadConfig(r.config, baseName(r.path), r.warnings);
+  }));
+  $('#btnSave').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const r = await api.saveSetupFile(cfg);
+    if (r) toast(`Saved ${baseName(r.path)}`);
+  }));
+  $('#btnRead').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const root = targetRoot();
+    const ok = await confirmBox('Read setup from gauge?', `This replaces the settings in this window with the ones on the gauge (${driveLabel(root)}). Use Save first if you want to keep the current ones.`, 'Read');
+    if (!ok) return;
+    const r = await api.readSetupFromGauge(root);
+    loadConfig(r.config, `the gauge (${driveLabel(root)})`, r.warnings);
+  }, { gaugeOp: true }));
+  $('#btnWrite').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    const root = targetRoot();
+    const ok = await confirmBox('Write setup to gauge?', `Replaces Setup.bin on the gauge (${driveLabel(root)}) with these ${cfg.global.limitPresets} preset(s) and global settings. The current Setup.bin is backed up on this PC first.`, 'Write');
+    if (!ok) return;
+    const r = await api.writeSetupToGauge(cfg, root);
+    toast(`Setup written to ${driveLabel(r.root)}. Unplug the gauge to use it.`);
+  }, { gaugeOp: true }));
+
+  // ---------- start ----------
+  try {
+    renderPresets();
+    render();
+  } catch (e) {
+    api.log('error', `startup: ${e && e.stack}`);
+    cfg = S.defaultConfig(); names = [];
+    renderPresets(); render();
+    toast('Your saved settings could not be loaded, so defaults were used.', 'warn');
+  }
+  if (restoreProblem) toast('Your saved settings were damaged, so defaults were used.', 'warn');
+
+  api.appInfo().then((info) => {
+    appInfo = info;
+    $('#appVersion').textContent = `v${info.version}`;
+    document.title = `RaceSense Studio v${info.version}`;
+    if (section === 'device') render();
+  }).catch((e) => api.log('warn', `appInfo: ${errMsg(e)}`));
+
+  pollGauge();
+  setInterval(pollGauge, 3000);
+})();

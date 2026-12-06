@@ -1,0 +1,58 @@
+{
+  "name": "racesense-studio",
+  "productName": "RaceSense Studio",
+  "version": "0.2.0",
+  "description": "Setup tool for the RaceSense tyre gauge",
+  "main": "src/main.js",
+  "author": "Predator04",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Predator04/RaceSense-Studio.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/**/*.test.js\"",
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
+  },
+  "license": "UNLICENSED",
+  "build": {
+    "appId": "com.predator04.racesense-studio",
+    "productName": "RaceSense Studio",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "RaceSense-Studio-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Predator04",
+      "repo": "RaceSense-Studio",
+      "releaseType": "release"
+    }
+  },
+  "devDependencies": {
+    "electron": "^39.0.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
