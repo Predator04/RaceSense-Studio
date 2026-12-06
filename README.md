@@ -307,7 +307,10 @@ npm run dist       # build the installer into dist\ (no upload)
    $env:GH_TOKEN = (gh auth token); npm run release
    ```
 
-3. Installed copies pick it up automatically.
+3. If it stops with **422 "Published releases must have a valid tag"**, run the same command
+   again. It's a timing problem in electron-builder's parallel upload; the second run finishes
+   the release.
+4. Installed copies pick it up automatically.
 
 ### Project layout
 
