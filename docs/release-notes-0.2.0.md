@@ -20,6 +20,6 @@ Download **RaceSense-Studio-Setup-0.2.0.exe** below and run it. If Windows Smart
 
 ### Known limits
 - Tested without a gauge connected. Reading/writing a real gauge, the clock and firmware install still need checking on hardware.
-- The Sessions page label boxes can overflow in this build; fixed in the next update.
+- The Sessions page label boxes can overflow in this build; fixed in 0.2.1.
 
 Full documentation: [README](https://github.com/Predator04/RaceSense-Studio#readme)
