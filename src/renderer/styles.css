@@ -288,3 +288,10 @@ table.codes td:nth-child(2) { white-space: nowrap; }
 table.codes td:last-child { color: var(--muted); }
 
 #confirmBody { white-space: pre-line; }
+
+/* readings table */
+.table-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+table.codes.readings td, table.codes.readings th { white-space: nowrap; }
+table.codes.readings td:first-child { width: auto; }
+table.codes.readings td:last-child { color: inherit; }
+table.codes.readings th { position: sticky; top: 0; background: var(--panel); }

@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const SetupBin = require('./shared/setupbin.js');
 const Firmware = require('./shared/firmware.js');
+const Readings = require('./shared/readings.js');
 const { writeInPlace, stampReadme, GaugeWriteError } = require('./gaugefile.js');
 const updater = require('./updater.js');
 
@@ -449,6 +450,100 @@ handle('file:saveSetup', 'Saving the setup file', async (_e, cfg) => {
   } finally {
     await fs.unlink(tmp).catch(() => {});
   }
+  return { path: r.filePath };
+});
+
+// ---------- readings (RaceSense.CSV) ----------
+// The last log read is kept here, so Export writes exactly what was read (not what the page sends).
+let lastLog = null;
+
+function loadLog(buf, source, name) {
+  if (buf.length > 1024 * 1024) throw new UserError(`${name} is too big to be a RaceSense log.`);
+  let parsed;
+  try {
+    parsed = Readings.parseGaugeCsv(buf.toString('latin1'));
+  } catch (e) {
+    throw new UserError(`${name}: ${e.message}`);
+  }
+  lastLog = { source, name, raw: buf, ...parsed };
+  return { source, name, layout: parsed.layout, readings: parsed.readings, skipped: parsed.skipped };
+}
+
+async function refuseGaugeDrive(filePath, what) {
+  const g = await findGauge().catch(() => null);
+  const roots = g ? [g.root, ...g.others] : [];
+  if (roots.some((root) => path.resolve(filePath).toUpperCase().startsWith(root.toUpperCase()))) {
+    throw new UserError(`That is the gauge's own drive, which only keeps its fixed files. Save the ${what} on this PC instead.`);
+  }
+}
+
+async function saveFileSafely(filePath, bytes) {
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  try {
+    await writeVerified(tmp, bytes);
+    await fs.rename(tmp, filePath);
+  } finally {
+    await fs.unlink(tmp).catch(() => {});
+  }
+}
+
+handle('readings:readGauge', 'Reading the gauge log', async (_e, root) => {
+  if (writesInFlight > 0) throw new UserError('Wait for the current gauge operation to finish.');
+  const g = await requireGauge(checkRoot(root));
+  let buf;
+  try {
+    buf = await fs.readFile(path.join(g.root, 'RaceSense.CSV'));
+  } catch (e) {
+    if (e.code === 'ENOENT') throw new UserError('RaceSense.CSV is missing from the gauge drive. Unplug the gauge, switch it off, and plug it in again.');
+    throw e;
+  }
+  log('info', 'read RaceSense.CSV', buf.length, 'bytes from', g.root);
+  return loadLog(buf, 'gauge-csv', 'RaceSense.CSV');
+});
+
+handle('readings:openCsv', 'Opening the log file', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Open a saved RaceSense.CSV',
+    filters: [{ name: 'RaceSense log', extensions: ['csv'] }, { name: 'All files', extensions: ['*'] }],
+    properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const st = await fs.stat(r.filePaths[0]);
+  if (st.size > 1024 * 1024) throw new UserError(`${path.basename(r.filePaths[0])} is too big to be a RaceSense log.`);
+  return loadLog(await fs.readFile(r.filePaths[0]), 'csv-file', path.basename(r.filePaths[0]));
+});
+
+function stampName(prefix, ext) {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${prefix}-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.${ext}`;
+}
+
+handle('readings:saveJson', 'Exporting readings', async () => {
+  if (!lastLog) throw new UserError('Read the gauge log or open a CSV file first.');
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Export readings as JSON',
+    defaultPath: path.join(app.getPath('documents'), stampName('RaceSense-readings', 'json')),
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  await refuseGaugeDrive(r.filePath, 'export');
+  const doc = Readings.toExport(lastLog.readings, { exportedBy: `${APP_NAME} ${app.getVersion()}`, source: lastLog.source });
+  await saveFileSafely(r.filePath, Buffer.from(`${JSON.stringify(doc, null, 2)}\n`, 'utf8'));
+  log('info', 'exported', lastLog.readings.length, 'readings to', r.filePath);
+  return { path: r.filePath, count: lastLog.readings.length };
+});
+
+handle('readings:saveCsv', 'Saving the log', async () => {
+  if (!lastLog) throw new UserError('Read the gauge log first.');
+  const r = await dialog.showSaveDialog(win, {
+    title: 'Save a copy of RaceSense.CSV',
+    defaultPath: path.join(app.getPath('documents'), stampName('RaceSense', 'csv')),
+    filters: [{ name: 'CSV', extensions: ['csv'] }],
+  });
+  if (r.canceled || !r.filePath) return null;
+  await refuseGaugeDrive(r.filePath, 'copy');
+  await saveFileSafely(r.filePath, lastLog.raw);
   return { path: r.filePath };
 });
 

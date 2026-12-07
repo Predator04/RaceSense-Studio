@@ -589,7 +589,63 @@
     ];
   }
 
-  const SECTIONS = { pressure: sectionPressure, temperature: sectionTemperature, gauge: sectionGauge, display: sectionDisplay, sessions: sectionSessions, device: sectionDevice, help: sectionHelp };
+  // ---------- readings (RaceSense.CSV) ----------
+  let gaugeLog = null; // { source, name, layout, readings, skipped }
+
+  function sectionReadings() {
+    const usable = gauge && !gauge.others.length;
+    const fmt = (v, dp = 1) => (v === null || v === undefined ? '–' : Number(v).toFixed(dp));
+    const loaded = (r, what) => {
+      if (!r) return;
+      gaugeLog = r;
+      render();
+      const extra = r.skipped ? ` (${r.skipped} line${r.skipped === 1 ? '' : 's'} could not be read)` : '';
+      toast(r.readings.length ? `${r.readings.length} reading${r.readings.length === 1 ? '' : 's'} ${what}${extra}` : `No readings stored ${what}${extra}`, r.skipped ? 'warn' : 'ok');
+    };
+
+    const readBtn = h('button', { class: 'btn primary', disabled: !usable || gaugeOpRunning,
+      title: !gauge ? 'Connect the gauge first' : !usable ? 'More than one gauge drive is connected' : '' }, 'Read from gauge');
+    readBtn.addEventListener('click', () => busy(readBtn, async () => loaded(await api.readGaugeLog(gauge.root), 'read from the gauge'), { gaugeOp: true }));
+    const openBtn = h('button', { class: 'btn' }, 'Open CSV file…');
+    openBtn.addEventListener('click', () => busy(openBtn, async () => { const r = await api.openLogFile(); if (r) loaded(r, `in ${r.name}`); }));
+    const jsonBtn = h('button', { class: 'btn primary', disabled: !gaugeLog }, 'Export JSON…');
+    jsonBtn.addEventListener('click', () => busy(jsonBtn, async () => {
+      const r = await api.exportReadingsJson();
+      if (r) toast(`Exported ${r.count} reading${r.count === 1 ? '' : 's'} to ${r.path}`);
+    }));
+    const csvBtn = h('button', { class: 'btn ghost', disabled: !gaugeLog }, 'Save CSV copy…');
+    csvBtn.addEventListener('click', () => busy(csvBtn, async () => { const r = await api.saveLogCsv(); if (r) toast(`Saved ${r.path}`); }));
+
+    const cards = [
+      card('disp wide', 'Gauge log', 'The gauge keeps its last 64 sets of readings and shows them as RaceSense.CSV on its USB drive. Read them here, then export them as JSON (pressures in psi, temperatures in °C) or keep a copy of the CSV.',
+        h('div', { class: 'btn-row' }, readBtn, openBtn, jsonBtn, csvBtn),
+        gaugeLog ? h('p', { class: 'desc' }, `${gaugeLog.readings.length} reading${gaugeLog.readings.length === 1 ? '' : 's'} from ${gaugeLog.source === 'gauge-csv' ? 'the gauge' : gaugeLog.name}.`) : null),
+    ];
+
+    if (gaugeLog && gaugeLog.readings.length) {
+      let head; let rows;
+      if (gaugeLog.layout === 'tyres') {
+        const W = ['RF', 'RR', 'LR', 'LF'];
+        head = ['Time', 'Car', 'Session', 'Set', 'Hot/cold', ...W.map((w) => `${w} psi`), 'Amb °C', 'Track °C'];
+        rows = gaugeLog.readings.map((r) => [
+          r.time.replace('T', ' '), r.car ?? '–', r.session || '–', r.tyreSet ?? '–',
+          r.hotCold && r.hotCold !== 'none' ? `${r.hotCold}${r.tyreType === 'liner' ? ' · liner' : ''}` : (r.tyreType === 'liner' ? 'liner' : '–'),
+          ...W.map((w) => `${fmt(r.tyres[w].endPressure)} (max ${fmt(r.tyres[w].maxPressure)})`),
+          fmt(r.ambientTemp), fmt(r.trackTemp),
+        ]);
+      } else {
+        head = ['Time', 'Pressures (psi)', 'Amb °C'];
+        rows = gaugeLog.readings.map((r) => [r.time.replace('T', ' '), r.pressures.map((v) => fmt(v)).join(', ') || '–', fmt(r.ambientTemp)]);
+      }
+      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max).',
+        h('div', { class: 'table-scroll' }, h('table', { class: 'codes readings' },
+          h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))),
+          h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c) => h('td', {}, String(c))))))))));
+    }
+    return [title('Readings', 'global'), h('div', { class: 'grid' }, ...cards)];
+  }
+
+  const SECTIONS = { pressure: sectionPressure, temperature: sectionTemperature, gauge: sectionGauge, display: sectionDisplay, sessions: sectionSessions, readings: sectionReadings, device: sectionDevice, help: sectionHelp };
 
   // ---------- preset tabs ----------
   function renderPresets() {
