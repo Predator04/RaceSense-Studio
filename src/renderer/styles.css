@@ -321,7 +321,7 @@ table.codes.readings tbody tr.sel td { background: rgba(255, 122, 69, .12); }
 .a-lf { left: 20px; top: 50px; } .a-rf { right: 20px; top: 50px; }
 .a-lr { left: 20px; bottom: 44px; } .a-rr { right: 20px; bottom: 44px; }
 .veh-drag .a-l { left: 28px; bottom: 44px; } .veh-drag .a-r { right: 28px; bottom: 44px; }
-.veh-motorcycle .a-f { left: 50%; transform: translateX(-50%); top: 102px; } .veh-motorcycle .a-r { left: 50%; transform: translateX(-50%); bottom: 88px; }
+.veh-motorcycle .a-f { left: 50%; transform: translateX(-50%); top: 48px; z-index: 1; } .veh-motorcycle .a-r { left: 50%; transform: translateX(-50%); bottom: 34px; z-index: 1; }
 .rd-tyre { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .rd-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; gap: 8px; }
 .rd-head span { font-weight: 700; } .rd-head small { color: var(--muted); font-weight: 400; }
@@ -329,3 +329,7 @@ table.codes.readings tbody tr.sel td { background: rgba(255, 122, 69, .12); }
 .rd-t { background: #0a0d11; border: 1px solid var(--line); border-radius: 7px; padding: 5px 4px; text-align: center; font-weight: 700; font-size: 14px; }
 .rd-t small { display: block; color: var(--muted); font-weight: 500; font-size: 10.5px; }
 .rd-t.avg { border-color: var(--temp); color: var(--temp); }
+/* tyre temperatures on the Pressure page */
+.press-temps { margin-top: 10px; }
+.car .dir.dim { opacity: .2; }
+.temps-note { margin: 12px 0 0; }

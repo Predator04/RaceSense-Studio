@@ -230,8 +230,11 @@
         value: +S.fromPsi(valueOf(t), u).toFixed(decimals(R.step)),
         cls: 'press', onInput: (v) => setTyre(t, v), onCommit: () => changed(),
       });
-      return note ? h('div', {}, sliders[t], h('small', { class: 'tyre-note' }, note)) : sliders[t];
+      // temperatures from the reading picked on the Readings page, under the tyre's slider
+      const temps = reading ? h('div', { class: 'press-temps' }, tempBoxes(reading.tyres[LOG_TYRE[t]], veh === 'car' ? t.startsWith('L') : veh === 'drag' && t === 'L')) : null;
+      return h('div', {}, sliders[t], note ? h('small', { class: 'tyre-note' }, note) : null, temps);
     };
+    const reading = shownReading();
 
     // the picture: start tyre marked "1" (in 2-tyre mode the gauge starts at F. or R.)
     const two = p.gaugeMode === 'twoTyres';
@@ -242,8 +245,16 @@
       const w = h('div', { class: `wheel w-${t.toLowerCase()}${t === startKey ? ' start' : ''}${t.startsWith('x') ? ' off' : ''}` });
       if (!t.startsWith('x')) wheels[t] = w;
       pic.append(w);
+      // average tread temperature of the shown reading, on the wheel
+      if (reading && !t.startsWith('x')) {
+        const avg = reading.tyres[LOG_TYRE[t]].tempAvg;
+        pic.append(h('div', { class: `rd-avg a-${t.toLowerCase()}`, title: 'Average tyre temperature' }, avg === null ? '–' : `${fmt1(avg)}°`));
+      }
     }
-    if (veh === 'car') pic.append(h('div', { class: 'dir' }, p.direction === 'CW' ? '↻' : '↺'));
+    if (veh === 'car') pic.append(h('div', { class: `dir${reading ? ' dim' : ''}` }, p.direction === 'CW' ? '↻' : '↺'));
+    const readingNote = reading
+      ? h('p', { class: 'desc temps-note' }, `Tyre temperatures from the reading at ${reading.time.replace('T', ' ')} (°C). Pick another on the Readings page.`)
+      : h('p', { class: 'desc temps-note' }, 'Tyre temperatures appear here once you read the gauge log on the Readings page.');
 
     const link = h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: linked,
       onchange: async (e) => {
@@ -284,6 +295,7 @@
             h('div', { class: 'tyre-col' }, ...colL),
             pic,
             h('div', { class: 'tyre-col' }, ...colR)),
+          readingNote,
           h('div', { class: 'link-row' }, link, h('span', { class: 'range' }, `Allowed ${R.min}–${R.max} ${UNIT_LABEL[u]}`))),
         card('press', 'Units', 'Pressure units shown on the gauge for this preset.',
           row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => {
@@ -639,6 +651,19 @@
    * the end (max) pressure and the three tread temperatures laid out as across the tyre (outer
    * edge on the outside of the vehicle). In 2-tyre mode the gauge logs F. as RF and R. as RR.
    */
+  const fmt1 = (v) => (v === null || v === undefined ? '–' : Number(v).toFixed(1));
+  /** In / Mid / Out tread temperatures and their average. `outerFirst` lays them out as on a left-side tyre. */
+  function tempBoxes(t, outerFirst) {
+    const temps = [['In', t.tempIn], ['Mid', t.tempMid], ['Out', t.tempOut]];
+    if (outerFirst) temps.reverse();
+    return h('div', { class: 'rd-temps' }, temps.map(([l, v]) => h('div', { class: 'rd-t' }, h('small', {}, l), fmt1(v))),
+      h('div', { class: 'rd-t avg' }, h('small', {}, 'Avg'), fmt1(t.tempAvg)));
+  }
+  /** Log tyre (RF/RR/LR/LF) for a Pressure-page tyre key; 2-tyre readings are logged as RF (F.) and RR (R.). */
+  const LOG_TYRE = { LF: 'LF', LR: 'LR', RF: 'RF', RR: 'RR', F: 'RF', R: 'RR', L: 'RF' };
+  const shownReading = () => (gaugeLog && gaugeLog.layout === 'tyres' && gaugeLog.readings.length
+    ? gaugeLog.readings[Math.min(selReading, gaugeLog.readings.length - 1)] : null);
+
   function readingPicture(r, veh) {
     const fmt = (v) => (v === null || v === undefined ? '–' : Number(v).toFixed(1));
     const TY = {
@@ -648,12 +673,9 @@
     }[veh];
     const box = ([k, name], side) => {
       const t = r.tyres[k];
-      const temps = [['In', t.tempIn], ['Mid', t.tempMid], ['Out', t.tempOut]];
-      if (side === 'left' && veh !== 'motorcycle') temps.reverse(); // outer edge faces away from the vehicle
       return h('div', { class: 'rd-tyre' },
         h('div', { class: 'rd-head' }, h('b', {}, name), h('span', {}, `${fmt(t.endPressure)} psi`, h('small', {}, ` max ${fmt(t.maxPressure)}`))),
-        h('div', { class: 'rd-temps' }, temps.map(([l, v]) => h('div', { class: 'rd-t' }, h('small', {}, l), fmt(v))),
-          h('div', { class: 'rd-t avg' }, h('small', {}, 'Avg'), fmt(t.tempAvg))));
+        tempBoxes(t, side === 'left' && veh !== 'motorcycle'));
     };
     const pic = h('div', { class: `car veh-${veh} rd-pic` });
     const wheelSet = veh === 'car' ? ['LF', 'RF', 'LR', 'RR'] : veh === 'motorcycle' ? ['RF', 'RR'] : ['xLF', 'xRF', 'RF', 'RR'];
