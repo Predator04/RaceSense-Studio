@@ -28,7 +28,8 @@
   let names = Array.isArray(saved.names) ? saved.names.map((n) => (typeof n === 'string' ? n.slice(0, 18) : '')) : [];
   let active = 0;
   let section = 'pressure';
-  let linkTyres = typeof saved.linkTyres === 'boolean' ? saved.linkTyres : true;
+  // per-preset notes, kept on this PC only
+  let notes = Array.isArray(saved.notes) ? saved.notes.map((n) => (typeof n === 'string' ? n.slice(0, 2000) : '')) : [];
   // true once the settings here are changed and not yet written to (or read from) the gauge;
   // while it's true a connecting gauge doesn't replace them
   let edited = saved.edited === true;
@@ -37,7 +38,7 @@
   let appInfo = null;
 
   const persist = () => {
-    try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, linkTyres, edited })); }
+    try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, notes, edited })); }
     catch (e) { api.log('error', `persist: ${errMsg(e)}`); toast('Could not save your changes on this PC. Use Save to keep a copy.', 'err'); }
   };
 
@@ -222,21 +223,12 @@
     const keys = TYRES.map((t) => t[0]);
     const slotsOf = Object.fromEntries(TYRES.map((t) => [t[0], t[2]]));
     const valueOf = (k) => p.targetsPsi[slotsOf[k][0]];
-    const many = keys.length === 4 ? 'all four tires' : 'both tires';
-
-    // Linking only applies while all targets are equal, so reading a gauge with
-    // different targets never flattens them by accident.
-    const allEqual = () => keys.every((k) => Math.abs(valueOf(k) - valueOf(keys[0])) < 1e-6);
-    let linked = linkTyres && allEqual();
+    // each tire is set on its own
     const setTyre = (t, v) => {
       const psi = S.toPsi(v, u);
-      const targets = linked ? keys : [t];
-      for (const k of targets) {
-        for (const slot of slotsOf[k]) p.targetsPsi[slot] = psi;
-        if (k !== t) sliders[k].setValue(v);
-      }
+      for (const slot of slotsOf[t]) p.targetsPsi[slot] = psi;
       Object.values(wheels).forEach((w) => w.classList.remove('hl'));
-      targets.forEach((k) => wheels[k] && wheels[k].classList.add('hl'));
+      if (wheels[t]) wheels[t].classList.add('hl');
     };
     const tyreSlider = ([t, label, , note]) => {
       sliders[t] = slider({
@@ -279,19 +271,14 @@
           toast(r.readings.length ? `${r.readings.length} readings read from the gauge` : 'No readings stored on the gauge');
         }, { gaugeOp: true }) }, 'Read gauge log') : null);
 
-    const link = h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: linked,
-      onchange: async (e) => {
-        const box = e.target;
-        if (box.checked && !allEqual()) {
-          const first = TYRES[0];
-          const v = S.fromPsi(valueOf(first[0]), u).toFixed(decimals(R.step));
-          const ok = await confirmBox('Use one pressure build for all tires?', `The pressure builds are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
-          if (!ok) { box.checked = false; return; }
-          keys.forEach((k) => { for (const slot of slotsOf[k]) p.targetsPsi[slot] = valueOf(first[0]); sliders[k].setValue(+v); });
-          changed();
-        }
-        linked = box.checked; linkTyres = box.checked; persist();
-      } }), h('span', { class: 'track' }), `Same pressure build for ${many}`);
+    // notes for this preset: kept on this PC only (Setup.bin has no room for them)
+    const presetIdx = active;
+    const notesBox = h('textarea', { class: 'notes', rows: '4', maxlength: '2000', placeholder: 'Track, weather, tire set, changes made, how the car felt…', 'aria-label': 'Notes for this preset' });
+    notesBox.value = notes[presetIdx] || '';
+    notesBox.addEventListener('input', () => { notes[presetIdx] = notesBox.value; persist(); });
+    const notesField = h('div', { class: 'notes-field' },
+      h('div', { class: 'slider-head' }, h('span', { class: 'name' }, 'Notes'), h('span', { class: 'range' }, 'Saved on this PC with this preset · not written to the gauge')),
+      notesBox);
 
     const pickVehicle = (v) => {
       if (v === p.vehicle) return;
@@ -319,7 +306,7 @@
             pic,
             h('div', { class: 'tyre-col' }, ...colR)),
           readingNote,
-          h('div', { class: 'link-row' }, link, h('span', { class: 'range' }, `Allowed ${R.min}–${R.max} ${UNIT_LABEL[u]}`))),
+          h('div', { class: 'link-row' }, notesField)),
         card('press', 'Units', 'Pressure units shown on the gauge for this preset.',
           row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => {
             // each unit has its own allowed range on the gauge; show what will really be written
@@ -381,7 +368,7 @@
           row('Start tire', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
           row('Direction', two ? 'Not used in 2-tire mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Anticlockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
         card('disp', 'Measurement order', 'What the gauge asks for at each tire.',
-          row('Order', null, seg([['pressuresWithTemps', 'P + T'], ['pressuresFirst', 'P first'], ['tempsFirst', 'T first'], ['pressuresOnly', 'P only'], ['tempsOnly', 'T only']], p.ordering, (v) => { p.ordering = v; changed(); }))),
+          row('Order', null, seg([['pressuresFirst', 'P first'], ['tempsFirst', 'T first'], ['pressuresOnly', 'P only'], ['tempsOnly', 'T only']], p.ordering, (v) => { p.ordering = v; changed(); }))),
         card('disp', 'Tire labels', 'Extra tags recorded with each set of readings.',
           row('Labels', null, seg([['none', 'None'], ['hotCold', 'Hot / cold'], ['setNo', '+ Set no.'], ['liners', '+ Liners']], p.tyreLabels, (v) => { p.tyreLabels = v; changed(); }))),
       ),
@@ -825,6 +812,7 @@
           const removedName = presetName(i);
           const [removed] = cfg.presets.splice(i, 1); cfg.presets.push(S.defaultPreset());
           const [removedLabel] = names.splice(i, 1);
+          const [removedNotes] = notes.splice(i, 1);
           const wasActive = i === active;
           cfg.global.limitPresets--;
           if (i < active) active--; // keep the same preset selected after the ones above it shift up
@@ -838,6 +826,7 @@
             cfg.presets.splice(at, 0, removed);
             cfg.presets.length = S.MAX_PRESETS; // drop the blank slot that was added at the end on removal
             names.splice(at, 0, removedLabel || '');
+            notes.splice(at, 0, removedNotes || '');
             cfg.global.limitPresets = n + 1;
             if (wasActive) active = at; else if (at <= active) active++;
             changed(); renderPresets(); render();
@@ -862,6 +851,7 @@
       const from = presetName(active);
       cfg.presets[n] = JSON.parse(JSON.stringify(preset()));
       names[n] = '';
+      notes[n] = '';
       cfg.global.limitPresets = n + 1;
       active = n;
       changed(); renderPresets(); render();
@@ -1065,7 +1055,7 @@
     render();
   } catch (e) {
     api.log('error', `startup: ${e && e.stack}`);
-    cfg = S.defaultConfig(); names = [];
+    cfg = S.defaultConfig(); names = []; notes = [];
     renderPresets(); render();
     toast('Your saved settings could not be loaded, so defaults were used.', 'warn');
   }

@@ -199,6 +199,13 @@ input[type=range].temp { --fill: var(--temp); }
 .veh-motorcycle .w-r { left: 86px; bottom: 8px; width: 28px; height: 70px; }
 .tyre-note { display: block; color: var(--muted); font-size: 11.5px; margin-top: 4px; }
 .car .dir { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent); font-size: 40px; opacity: .8; }
+.notes-field { display: grid; gap: 6px; width: 100%; }
+textarea.notes {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 84px; padding: 10px 12px;
+  background: #0a0d11; color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13.5px; line-height: 1.45;
+}
+textarea.notes:focus { border-color: var(--accent); outline: none; }
+textarea.notes::placeholder { color: var(--muted); }
 .link-row { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid #222934; }
 
 .switch { position: relative; display: inline-flex; align-items: center; gap: 10px; cursor: pointer; color: var(--muted); }

@@ -101,7 +101,7 @@ The preset tabs sit along the top of every settings page.
 |---|---|---|
 | **Vehicle** | Preset | Race car (4 tires), Motorcycle (front and rear) or Drag racing (rear tires only). Motorcycle and drag racing use the gauge's 2-tire mode, which labels the tires "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
 | **Pressure builds** | Preset | One number box per tire (type a value or use − and +), laid out around a picture of the vehicle. Under each one are In, Mid, Out and Avg temperature boxes; they fill in when the gauge log is read (automatically when the gauge connects, or with Read gauge log). Each tire also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
-| **Same pressure build for all tires** | — | When on, changing one tire changes all of them. It only links tires that are already equal; if they differ it asks before making them the same. |
+| **Notes** | Preset | Free-text notes under the pressure builds (track, weather, tire set, changes, how it felt). Kept on this PC with the preset; not written to the gauge. |
 | **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your pressure builds (the gauge stores all four units). |
 | **Show as** | Preset | **Actual** pressure, or **Offset** (difference from the pressure build). |
 | **Resolution** | Preset | Normal, or High (one extra decimal place). |
@@ -128,7 +128,7 @@ The car diagram marks the **start tire** with a **1** and shows the walking **di
 | **Gauge mode** | Preset | Gauge only, 4 tires, 2 tires |
 | **Start tire** | Preset | RF, RR, LR, LF (Front / Rear in 2-tire mode) |
 | **Direction** | Preset | Clockwise or Anticlockwise round the car (not used in 2-tire mode) |
-| **Measurement order** | Preset | P + T, P first, T first, P only, T only |
+| **Measurement order** | Preset | P first, T first, P only, T only (a preset set to "pressures with temps" on the gauge shows as P first) |
 | **Tire labels** | Preset | None, Hot / cold, + Set no., + Liners |
 
 ### Display

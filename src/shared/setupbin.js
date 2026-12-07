@@ -65,7 +65,7 @@
       displayResolution: 'normal',
       display: 'actual',
       targetsPsi: { RF: 30, RR: 30, LR: 30, LF: 30 },
-      ordering: 'pressuresWithTemps',
+      ordering: 'pressuresFirst',
       trackTemp: 'user',
       tyreLabels: 'none',
     };
@@ -197,7 +197,8 @@
         displayResolution: p.displayResolution === 'high' ? 'high' : 'normal',
         display: p.display === 'offset' ? 'offset' : 'actual',
         targetsPsi: mirrorTargets(vehicle, Object.fromEntries(TYRE_SLOT.map((k) => [k, clampTarget(t[k], dp.targetsPsi[k])]))),
-        ordering: oneOf(ORDERING, p.ordering, dp.ordering),
+        // the app doesn't offer "pressures with temps" (P + T); a preset set to it becomes P first
+        ordering: p.ordering === 'pressuresWithTemps' ? 'pressuresFirst' : oneOf(ORDERING, p.ordering, dp.ordering),
         trackTemp: oneOf(TRACK_TEMP, p.trackTemp, dp.trackTemp),
         tyreLabels: oneOf(TYRE_LABELS, p.tyreLabels, dp.tyreLabels),
       });

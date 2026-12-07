@@ -91,3 +91,11 @@ test('vehicle types map to gauge modes and round-trip through Setup.bin', () => 
   // old saves without a vehicle get one from the mode
   assert.equal(S.normalize({ presets: [{ gaugeMode: 'gauge' }] }).presets[0].vehicle, 'car');
 });
+
+test('P + T (pressures with temps) is shown and saved as P first', () => {
+  const c = S.defaultConfig();
+  assert.equal(c.presets[0].ordering, 'pressuresFirst');
+  c.presets[0].ordering = 'pressuresWithTemps';
+  assert.equal(S.normalize(c).presets[0].ordering, 'pressuresFirst');
+  assert.equal(S.decode(S.encode(c)).presets[0].ordering, 'pressuresFirst');
+});
