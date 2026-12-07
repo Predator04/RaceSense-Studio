@@ -1,7 +1,7 @@
 {
   "name": "racesense-studio",
   "productName": "RaceSense Studio",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "Setup tool for the RaceSense tyre gauge",
   "main": "src/main.js",
   "author": "Predator04",

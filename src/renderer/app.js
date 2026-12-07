@@ -29,12 +29,15 @@
   let active = 0;
   let section = 'pressure';
   let linkTyres = typeof saved.linkTyres === 'boolean' ? saved.linkTyres : true;
+  // true once the settings here are changed and not yet written to (or read from) the gauge;
+  // while it's true a connecting gauge doesn't replace them
+  let edited = saved.edited === true;
   let gauge = null;
   let firmware = null;
   let appInfo = null;
 
   const persist = () => {
-    try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, linkTyres })); }
+    try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, linkTyres, edited })); }
     catch (e) { api.log('error', `persist: ${errMsg(e)}`); toast('Could not save your changes on this PC. Use Save to keep a copy.', 'err'); }
   };
 
@@ -122,9 +125,12 @@
   }
 
   function changed(rerender = false) {
+    edited = true;
     persist();
     if (rerender) render();
   }
+  /** The settings here now match the gauge (just read from it or written to it). */
+  function inSyncWithGauge() { edited = false; persist(); }
 
   // ---------- controls ----------
   function seg(options, value, onPick, disabled = false) {
@@ -170,8 +176,16 @@
     const ticks = opts.ticks ? h('div', { class: 'ticks' }, opts.ticks.map((t) => h('span', {}, t))) : null;
     const head = opts.name ? h('div', { class: 'slider-head' }, h('span', { class: 'name' }, opts.name),
       h('span', { class: 'range' }, opts.rangeText || `${opts.min}–${opts.max} ${opts.unit || ''}`)) : null;
-    const wrap = h('div', { class: 'slider-wrap' }, head,
-      h('div', { class: 'slider' }, range, opts.ticks ? h('span') : h('div', { class: 'num-box' }, box, h('span', { class: 'unit' }, opts.unit || ''))),
+    // opts.noRange: just the number box with - / + buttons (no slider bar)
+    const nudge = (dir) => {
+      const v = snap(clamp(+range.value + dir * opts.step));
+      show(v); opts.onInput(v); opts.onCommit && opts.onCommit();
+    };
+    const stepBtn = (dir) => h('button', { class: 'btn ghost step', type: 'button', 'aria-label': `${dir < 0 ? 'Lower' : 'Raise'} ${opts.name || 'value'}`, onclick: () => nudge(dir) }, dir < 0 ? '−' : '+');
+    const numBox = h('div', { class: 'num-box' }, opts.noRange ? stepBtn(-1) : null, box, opts.noRange ? stepBtn(1) : null, h('span', { class: 'unit' }, opts.unit || ''));
+    if (opts.noRange) range.hidden = true;
+    const wrap = h('div', { class: `slider-wrap${opts.noRange ? ' no-range' : ''}` }, head,
+      h('div', { class: 'slider' }, range, opts.ticks ? h('span') : numBox),
       ticks);
     show(opts.value);
     wrap.setValue = show;
@@ -228,7 +242,7 @@
       sliders[t] = slider({
         name: label, min: R.min, max: R.max, step: R.step, unit: UNIT_LABEL[u],
         value: +S.fromPsi(valueOf(t), u).toFixed(decimals(R.step)),
-        cls: 'press', onInput: (v) => setTyre(t, v), onCommit: () => changed(),
+        cls: 'press', noRange: true, onInput: (v) => setTyre(t, v), onCommit: () => changed(),
       });
       // temperatures from the reading picked on the Readings page, under the tyre's slider
       // always shown; "–" until a reading with temperatures is loaded
@@ -299,7 +313,7 @@
         card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tire mode; a race car uses 4 tires.',
           row('Vehicle', veh === 'drag' ? 'Rear tires only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tires',
             seg([['car', 'Race car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
-        card('press wide', 'Pressure builds', 'The pressure build for each tire. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your values.',
+        card('press wide', 'Pressure builds', 'The pressure build for each tire. Type a value or use − and +; the gauge stores all units, so switching units later keeps your values.',
           h('div', { class: 'tyres' },
             h('div', { class: 'tyre-col' }, ...colL),
             pic,
@@ -944,21 +958,59 @@
       // don't rebuild the Device page mid-operation (that would re-enable its buttons)
       if (section === 'device' && !gaugeOpRunning) render();
     }
-    // a gauge just appeared (or was there at start-up): load its log so the tyre temperatures
-    // show on the Pressure and Readings pages without a trip to Readings first
-    if (gauge && !gauge.others.length && before !== after) autoReadLog(gauge.root);
+    // a gauge just appeared (or was there at start-up): pull its setup and log
+    if (gauge && !gauge.others.length && before !== after) autoPull(gauge.root);
     pollGauge.started = true;
   }
 
-  async function autoReadLog(root) {
-    if (gaugeOpRunning) return;
-    try {
-      const r = await api.readGaugeLog(root);
-      gaugeLog = r; selReading = 0;
-      if (section === 'pressure' || section === 'readings') render();
-    } catch (e) {
-      api.log('warn', `auto read of the gauge log: ${errMsg(e)}`);
+  /** Try `fn` a few times: a gauge shows up as a drive a moment before its files can be read. */
+  async function retry(fn, tries = 5, waitMs = 1500) {
+    for (let i = 1; ; i++) {
+      try { return await fn(); } catch (e) {
+        if (i >= tries || (gauge && gauge.others.length) || !gauge) throw e;
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
     }
+  }
+
+  /**
+   * Pull everything from a gauge that just connected: its setup (unless there are changes here
+   * not yet written to it) and its log, so the tire temperatures show straight away.
+   */
+  async function autoPull(root) {
+    if (gaugeOpRunning) return;
+    gaugeOpRunning = true; refreshButtons();
+    const where = `the gauge (${driveLabel(root)})`;
+    const done = [];
+    let warn = null;
+    try {
+      if (!edited) {
+        try {
+          const r = await retry(() => api.readSetupFromGauge(root));
+          loadConfig(r.config, where, r.warnings);
+          inSyncWithGauge();
+          if (r.warnings && r.warnings.length) warn = `Loaded from ${where}, but: ${r.warnings.join(' ')}`;
+          done.push('setup');
+        } catch (e) {
+          api.log('warn', `auto read of the gauge setup: ${errMsg(e)}`);
+          warn = `Couldn't read the setup from ${where}: ${errMsg(e)} Try Read gauge.`;
+        }
+      }
+      try {
+        const r = await retry(() => api.readGaugeLog(root));
+        gaugeLog = r; selReading = 0;
+        done.push(r.readings.length ? `${r.readings.length} readings` : 'the log (no readings stored)');
+      } catch (e) {
+        api.log('warn', `auto read of the gauge log: ${errMsg(e)}`);
+        warn = warn || `Couldn't read the log from ${where}: ${errMsg(e)} Try Read gauge log.`;
+      }
+    } finally {
+      gaugeOpRunning = false; refreshButtons();
+    }
+    if (section === 'pressure' || section === 'readings') render();
+    if (warn) toast(warn, 'warn');
+    else if (edited) toast(`Read ${done.join(' and ')} from ${where}. Your setup here has changes not written to the gauge, so it was kept; use Read gauge to load the gauge's setup instead.`);
+    else if (done.length) toast(`Loaded the ${done.join(' and ')} from ${where}`);
   }
 
   function loadConfig(c, from, warnings) {
@@ -996,12 +1048,14 @@
     if (!ok) return;
     const r = await api.readSetupFromGauge(root);
     loadConfig(r.config, `the gauge (${driveLabel(root)})`, r.warnings);
+    inSyncWithGauge();
   }, { gaugeOp: true }));
   $('#btnWrite').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const root = targetRoot();
     const ok = await confirmBox('Write setup to gauge?', `Replaces Setup.bin on the gauge (${driveLabel(root)}) with these ${cfg.global.limitPresets} preset(s) and global settings. The current Setup.bin is backed up on this PC first.`, 'Write');
     if (!ok) return;
     const r = await api.writeSetupToGauge(cfg, root);
+    inSyncWithGauge();
     toast(r.warning ? `Setup written to ${driveLabel(r.root)}, but: ${r.warning}` : `Setup written to ${driveLabel(r.root)}. Unplug the gauge to use it.`, r.warning ? 'warn' : 'ok');
   }, { gaugeOp: true }));
 

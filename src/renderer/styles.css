@@ -136,6 +136,10 @@ button, input { font: inherit; color: inherit; }
 /* ---------- slider ---------- */
 .slider { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; width: 100%; }
 .slider-wrap { display: grid; gap: 6px; }
+/* number box only (pressure builds): no slider bar, - / + buttons either side of the value */
+.no-range .slider { grid-template-columns: 1fr; justify-items: start; }
+.no-range input[type=range] { display: none; }
+.num-box .step { width: 34px; height: 34px; padding: 0; font-size: 18px; font-weight: 700; line-height: 1; }
 .slider-head { display: flex; justify-content: space-between; align-items: baseline; }
 .slider-head .name { font-weight: 600; }
 .slider-head .range { color: var(--muted); font-size: 11.5px; }

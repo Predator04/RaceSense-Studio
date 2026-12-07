@@ -78,7 +78,7 @@ to every preset. Each page shows which it is next to its title.
 | **Battery** | Placeholder. Gauge firmware v1.44 doesn't report battery level over USB. |
 | **Open** | Load a `Setup.bin` saved on this PC. Asks first, because it replaces what's on screen. |
 | **Save** | Save the current settings as a `Setup.bin` on this PC. |
-| **Read gauge** | Load the settings that are on the gauge now. |
+| **Read gauge** | Load the settings that are on the gauge now. This also happens by itself when the gauge is plugged in, unless you have changes here that aren't written to the gauge yet. |
 | **Write to gauge** | Send these settings to the gauge. The old file is backed up on the PC first. |
 
 Your settings are also saved automatically on this PC, so closing the app never loses work.
@@ -100,8 +100,8 @@ The preset tabs sit along the top of every settings page.
 | Setting | Scope | Options |
 |---|---|---|
 | **Vehicle** | Preset | Race car (4 tires), Motorcycle (front and rear) or Drag racing (rear tires only). Motorcycle and drag racing use the gauge's 2-tire mode, which labels the tires "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
-| **Pressure builds** | Preset | One slider per tire, laid out around a picture of the vehicle. Under each slider are In, Mid, Out and Avg temperature boxes; they fill in when the gauge log is read (automatically when the gauge connects, or with Read gauge log). Each tire also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
-| **Same pressure build for all tires** | — | When on, moving one slider moves all four. It only links tires that are already equal; if they differ it asks before making them the same. |
+| **Pressure builds** | Preset | One number box per tire (type a value or use − and +), laid out around a picture of the vehicle. Under each one are In, Mid, Out and Avg temperature boxes; they fill in when the gauge log is read (automatically when the gauge connects, or with Read gauge log). Each tire also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
+| **Same pressure build for all tires** | — | When on, changing one tire changes all of them. It only links tires that are already equal; if they differ it asks before making them the same. |
 | **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your pressure builds (the gauge stores all four units). |
 | **Show as** | Preset | **Actual** pressure, or **Offset** (difference from the pressure build). |
 | **Resolution** | Preset | Normal, or High (one extra decimal place). |
