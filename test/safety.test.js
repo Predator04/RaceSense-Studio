@@ -63,5 +63,7 @@ test('gauge step and fault decoding', () => {
   const f = M.faults('F03');
   assert.deepEqual(f.known.map((x) => x.bit), [1, 2]);
   assert.equal(f.unknown, 0);
-  assert.equal(M.faults('80').unknown, 0x80);
+  assert.equal(M.faults('80').unknown, 0);
+  assert.equal(M.faults('FF').known.length, 8);
+  assert.equal(M.step('LAST 12').name, 'Checking firmware');
 });

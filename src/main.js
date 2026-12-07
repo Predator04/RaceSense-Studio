@@ -5,6 +5,8 @@ const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const fsSync = require('node:fs');
 const SetupBin = require('./shared/setupbin.js');
+const Firmware = require('./shared/firmware.js');
+const { writeInPlace, stampReadme, GaugeWriteError } = require('./gaugefile.js');
 const updater = require('./updater.js');
 
 const APP_NAME = 'RaceSense Studio';
@@ -172,33 +174,28 @@ async function writeVerified(target, bytes) {
 }
 
 /**
- * Replace a file on the gauge without ever leaving it half written: write a temporary copy
- * next to it, check it, then swap it in. If the drive is too full for a second copy, write in
- * place, and if that fails put the backup back.
+ * Write a gauge file. The gauge only stores data written in place over the file's own sectors
+ * (see gaugefile.js), so there is no temporary copy: if a write fails part way, `restore` (when
+ * given) is written back the same way.
  */
-async function replaceOnGauge(target, bytes, backup) {
-  const tmp = path.join(path.dirname(target), `~${path.basename(target)}.new`);
+async function writeGaugeFile(root, target, bytes, { restore, compareFrom } = {}) {
   try {
-    await writeVerified(tmp, bytes);
-    await fs.rename(tmp, target); // replaces the old file in one step
-    return;
+    await writeInPlace(target, bytes, { compareFrom });
   } catch (e) {
-    await fs.unlink(tmp).catch(() => {});
-    if (e.code !== 'ENOSPC') throw e; // the original file hasn't been touched
-    log('warn', 'no room for a temporary copy, writing in place:', target);
-  }
-  try {
-    await writeVerified(target, bytes);
-  } catch (e) {
-    if (!backup) throw e;
-    try {
-      await fs.writeFile(target, await fs.readFile(backup));
-      log('info', 'write failed, previous file put back:', target);
-    } catch (e2) {
-      log('error', 'could not put the previous file back', e2);
-      throw new UserError(`${friendly(e, 'Writing to the gauge')} The previous ${path.basename(target)} could not be put back either; a copy is saved at ${backup}.`);
+    const msg = e instanceof GaugeWriteError ? e.message : friendly(e, 'Writing to the gauge');
+    if (restore) {
+      try {
+        await writeInPlace(target, restore, { compareFrom });
+        log('info', 'write failed, previous file put back:', target);
+      } catch (e2) {
+        log('error', 'could not put the previous file back', e2);
+        throw new UserError(`${msg} The previous ${path.basename(target)} could not be put back either.`);
+      }
     }
-    throw e;
+    throw new UserError(msg);
+  } finally {
+    // the directory changed, which makes the gauge reload its clock from ReadMe.txt's time
+    await stampReadme(root).catch((e) => log('warn', 'could not restamp ReadMe.txt', e));
   }
 }
 
@@ -350,7 +347,8 @@ handle('gauge:writeSetup', 'Writing to the gauge', (_e, cfg, root) => tracked(as
   const bytes = SetupBin.encode(cfg);
   const target = path.join(g.root, 'Setup.bin');
   const backup = await backupFromGauge(target, 'Setup');
-  await replaceOnGauge(target, bytes, backup);
+  const previous = backup ? await fs.readFile(backup) : null;
+  await writeGaugeFile(g.root, target, bytes, { restore: previous && previous.length === bytes.length ? previous : null });
   log('info', 'setup written to', g.root, 'backup', backup || '(none)');
   return { root: g.root, bytes: bytes.length, backup };
 }));
@@ -367,7 +365,7 @@ handle('gauge:setClock', 'Setting the gauge clock', (_e, root) => tracked(async 
     throw e;
   }
   const now = new Date();
-  await fs.utimes(p, now, now);
+  await stampReadme(g.root, now);
   const st = await fs.stat(p);
   if (Math.abs(st.mtimeMs - now.getTime()) > 5000) throw new UserError('The gauge drive did not accept the new time. Unplug and reconnect the gauge, then try again.');
   log('info', 'clock set via ReadMe.txt at', now.toISOString());
@@ -410,16 +408,14 @@ handle('file:saveSetup', 'Saving the setup file', async (_e, cfg) => {
 });
 
 // ---------- firmware ----------
-// The vendor tool copies the selected package to the gauge as App.bin.
-// Packages carry the gauge ReadMe text and the string "RaceSense"; we check that
-// before writing anything.
-const FW_MIN = 16 * 1024;
+// A package (firmware_144.bin, rebooter144.bin) is ReadMe text + the program. The gauge wants
+// a 64 KB App.bin image with a CRC header in front of the program (shared/firmware.js); the
+// package itself is never copied as-is.
 const FW_MAX = 512 * 1024;
 
 function checkFirmware(buf) {
-  if (buf.length < FW_MIN || buf.length > FW_MAX) return `Size ${buf.length.toLocaleString()} bytes is outside the expected 16–512 KB.`;
-  if (!buf.includes('RaceSense')) return 'It does not contain the RaceSense identifier.';
-  return null;
+  const info = Firmware.inspectPackage(buf);
+  return info.ok ? null : info.problem;
 }
 
 // The package path is chosen here in the main process and never taken from the page, so a
@@ -435,25 +431,38 @@ handle('firmware:pick', 'Opening the firmware package', async () => {
   if (r.canceled || !r.filePaths[0]) return null;
   const file = r.filePaths[0];
   const st = await fs.stat(file);
-  let problem;
-  if (st.size < FW_MIN || st.size > FW_MAX) problem = `Size ${st.size.toLocaleString()} bytes is outside the expected 16–512 KB.`;
-  else problem = checkFirmware(await fs.readFile(file));
+  let info = { ok: false, problem: `Size ${st.size.toLocaleString()} bytes is far too big for a gauge package.` };
+  if (st.size <= FW_MAX) info = Firmware.inspectPackage(await fs.readFile(file));
   const m = path.basename(file).match(/(?:^|[^\d])(\d)(\d\d)(?:[^\d]*)\.bin$/i);
-  pickedFirmware = problem ? null : file;
-  return { path: file, size: st.size, looksValid: !problem, problem, version: m ? `${m[1]}.${m[2]}` : null };
+  pickedFirmware = info.ok ? file : null;
+  return {
+    path: file, size: st.size, looksValid: info.ok, problem: info.problem || null,
+    kind: info.kind || null, version: m ? `${m[1]}.${m[2]}` : null,
+  };
 });
 
 handle('firmware:install', 'Installing firmware', (_e, root) => tracked(async () => {
   if (!pickedFirmware) throw new UserError('No firmware package selected.');
   const g = await requireGauge(checkRoot(root));
   const buf = await fs.readFile(pickedFirmware);
-  const problem = checkFirmware(buf);
-  if (problem) throw new UserError(`This doesn't look like a RaceSense firmware package. ${problem}`);
+  const info = Firmware.inspectPackage(buf);
+  if (!info.ok) throw new UserError(`This doesn't look like a RaceSense firmware package. ${info.problem}`);
+  const image = Firmware.buildAppImage(buf);
+  const check = Firmware.bootCheck(image);
+  if (!check.boots) throw new UserError(`The App.bin image failed its own check (${check.reason}). Nothing was written.`);
   const target = path.join(g.root, 'App.bin');
+  // Kept for reference only: reading App.bin back gives the gauge's info block in place of the
+  // header, so this copy can't be written back as it is.
   const backup = await backupFromGauge(target, 'App');
-  await replaceOnGauge(target, buf, backup);
-  log('info', 'firmware copied', path.basename(pickedFirmware), buf.length);
-  return { root: g.root, bytes: buf.length };
+  try {
+    // no `restore`: if this stops part way the CRC won't match, and the gauge stays in its USB
+    // update mode until a complete image is written
+    await writeGaugeFile(g.root, target, image, { compareFrom: Firmware.APP_CODE });
+  } catch (e) {
+    throw new UserError(`${e.message} The gauge will stay in USB update mode; install the package again.`);
+  }
+  log('info', 'firmware written', path.basename(pickedFirmware), info.kind, `${check.words} words`, 'backup', backup || '(none)');
+  return { root: g.root, bytes: image.length, kind: info.kind };
 }));
 
 // ---------- app info / support ----------

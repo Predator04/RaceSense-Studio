@@ -157,7 +157,7 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 | **Battery** | Explains why the level isn't available yet. |
 | **Presets** | How many presets the gauge lets you choose from (1–7). |
 | **Clock** | **Set gauge clock** sets the gauge's time and date from the PC. The gauge reads its clock from when `ReadMe.txt` was last saved, so the app updates that saved time (the file's contents aren't changed). Unplug the gauge afterwards to apply it. |
-| **Firmware update** | Choose a firmware package (e.g. `firmware_144.bin`) and install it. The app checks the file looks like a RaceSense package first. **Experimental:** the method copies the file to the gauge as `App.bin`, like the original tool, but hasn't been tried on a real gauge yet. |
+| **Firmware update** | Fastmate's two steps: install the Rebooter (`rebooter144.bin`), unplug and hold power until the screen shows "Rebooter / Done 0", then install the firmware (`firmware_144.bin`). The app checks the package, builds the 64 KB `App.bin` image with the checksum header the gauge's bootloader checks, and writes it in place page by page. If a write is interrupted the bootloader refuses the half-written firmware and stays in USB update mode, so you can install again. **Experimental:** tested against an emulation of the bootloader, not yet on a real gauge. See [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md). |
 | **About** | App version, and a button to show the log file. |
 | **App updates** | Update status, **Check for updates**, and **Restart and update** when a new version is ready. |
 
@@ -250,8 +250,11 @@ Updates only work in the installed app, not when running from source.
   writing, the write is cancelled.
 - **Backups.** Before overwriting `Setup.bin` or `App.bin`, the old file is copied to the PC
   (the last 30 of each are kept). To restore one, use **Open** and pick it from the backups folder.
-- **No half-written files.** New files are written to a temporary copy first (on the gauge and on
-  the PC), checked, then swapped in. If the gauge is unplugged mid-write, the old file is still there.
+- **Gauge files are written in place.** The gauge's drive only saves fixed parts of its disk, so
+  `Setup.bin` and `App.bin` are overwritten in place, page by page, never copied and renamed. If a
+  `Setup.bin` write fails, the backup is written back. A cut-off firmware write fails the gauge's
+  start-up check, so it stays in USB update mode until you install again. Files on the PC are
+  written to a temporary copy first, then swapped in.
 - **Read-back check.** Every file is read back after writing and compared.
 - **One gauge operation at a time**, enforced even if the window is reloaded, and the app asks
   before closing in the middle of a write.
@@ -298,7 +301,7 @@ Plain HTML/CSS/JavaScript on Electron. No build step for the app itself.
 ```powershell
 npm install
 npm start          # run from source
-npm test           # Setup.bin codec + safety tests
+npm test           # Setup.bin codec, firmware image and safety tests
 npm run dist       # build the installer into dist\ (no upload)
 ```
 

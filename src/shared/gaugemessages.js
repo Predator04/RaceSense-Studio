@@ -43,6 +43,12 @@
       meaning: 'A button was held during a measurement.', fix: 'Let go of the buttons or wait, then repeat the reading.' },
     { text: 'Clear memory / Factory reset — Hold top button to confirm', level: 'info', sure: true,
       meaning: 'Confirmation screen in the gauge Setup menu.', fix: 'Hold the top button to go ahead, or wait to cancel.' },
+    { text: 'Rebooter / Done 0', level: 'info', sure: true,
+      meaning: 'Shown by the Rebooter (step 1 of a Fastmate update) after it has rewritten the bootloader. The number is how many retries it needed; 0 is a clean first try. "2 n" is shown while it is working.',
+      fix: 'Nothing to fix: plug in again and install the firmware package (step 2). A number other than 0 means it needed retries but verified in the end.' },
+    { text: 'vX.Y / CALn (USB mode)', level: 'info', sure: true,
+      meaning: 'Bootloader screen in USB update mode: bootloader version and calibration number, with the time and date.',
+      fix: 'Nothing to fix. If the gauge always comes up like this and never runs, the firmware failed its check: install it again.' },
   ];
 
   /**
@@ -73,8 +79,31 @@
   const FAULT_FLAGS = [
     { bit: 0x01, name: 'Clock crystal did not start', meaning: 'The 32 kHz clock crystal failed to start within 2 s, so the gauge fell back to its less accurate internal clock. Time and date may drift.', sure: true },
     { bit: 0x02, name: 'Pressure sensor did not answer', meaning: 'Same fault as P-SENSOR ERR.', sure: true },
+    { bit: 0x04, name: 'Sensor bus 1 was stuck', meaning: 'The I2C bus to the sensors (pins PB6/PB7) was held low at start-up and the gauge had to clock it free. Usually harmless once; if it repeats, a sensor or its wiring may be faulty.', sure: true },
+    { bit: 0x08, name: 'Sensor bus 2 was stuck', meaning: 'The second I2C bus (pins PB11/PB13) was held low at start-up and had to be clocked free. Repeats point to the part on that bus or its wiring.', sure: true },
     { bit: 0x10, name: 'Stored data check', meaning: 'Set by the stored-data CRC check (same step as NFC CRC Error!).', sure: false },
+    { bit: 0x20, name: 'Idle timeout reached', meaning: 'The main loop ran long enough to go to sleep. A marker of normal idling rather than a fault.', sure: false },
+    { bit: 0x40, name: 'Temperature chip slow to answer', meaning: 'The chip at I2C address 0x66 (probably the probe/thermocouple converter) did not answer on the first try; the gauge retried up to 5 times. Repeats suggest a probe-side hardware problem.', sure: false },
+    { bit: 0x80, name: 'Clock wake-up already pending', meaning: 'The real-time clock\'s wake-up flag was already set when the main loop checked it (timing hiccup around sleep/wake).', sure: false },
   ];
+
+  /**
+   * Codes the gauge's bootloader (USB update mode) writes to the same LAST register. A LAST
+   * in this range means the gauge stopped in the bootloader, not in the firmware.
+   */
+  const BOOT_STEPS = {
+    0x10: { name: 'Bootloader start', meaning: 'Bootloader started after power-up or reset.', sure: true },
+    0x11: { name: 'Bootloader start', meaning: 'Bootloader hardware set up.', sure: true },
+    0x12: { name: 'Checking firmware', meaning: 'Checking the installed firmware\'s CRC. Stopping here means the firmware failed the check, so the gauge stays in USB update mode: install the firmware again.', sure: true },
+    0x13: { name: 'Firmware OK, starting it', meaning: 'Firmware passed its check and is being started.', sure: true },
+    0x14: { name: 'Reading settings', meaning: 'Bootloader reading the saved settings.', sure: false },
+    0x15: { name: 'USB update mode', meaning: 'USB drive mode starting.', sure: false },
+    0x16: { name: 'USB update mode', meaning: 'USB drive mode running.', sure: false },
+    0x17: { name: 'Building log file', meaning: 'Making RaceSense.CSV for the USB drive.', sure: false },
+    0x18: { name: 'Building log file', meaning: 'Making RaceSense.CSV for the USB drive.', sure: false },
+  };
+  Object.assign(STEPS, BOOT_STEPS);
+  STEPS[0x52] = STEPS[0x53] = { name: 'Running', meaning: 'Normal running (main loop). Not shown on screen.', sure: false };
 
   /** Strict 1–2 digit hex, after removing an optional prefix such as "LAST" or "F". */
   function parseHex(s, prefix) {

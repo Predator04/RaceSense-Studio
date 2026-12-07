@@ -370,6 +370,7 @@
         ? h('dl', { class: 'kv' },
             h('dt', {}, 'File'), h('dd', {}, baseName(firmware.path)),
             h('dt', {}, 'Size'), h('dd', {}, `${firmware.size.toLocaleString()} bytes`),
+            h('dt', {}, 'Type'), h('dd', {}, firmware.kind === 'rebooter' ? 'Rebooter (step 1)' : firmware.kind === 'firmware' ? 'Firmware (step 2)' : '—'),
             h('dt', {}, 'Version'), h('dd', {}, firmware.version || 'unknown'),
             h('dt', {}, 'Check'), h('dd', { class: firmware.looksValid ? 'good' : 'bad' },
               firmware.looksValid ? '✓ Looks like a RaceSense package' : `✗ ${firmware.problem || 'Not a RaceSense package'}`))
@@ -379,11 +380,17 @@
     };
     installBtn.addEventListener('click', () => busy(installBtn, async () => {
       const root = gauge && gauge.root;
-      const ok = await confirmBox('Install firmware? (experimental)',
-        `This copies ${baseName(firmware.path)} to the gauge on ${driveLabel(root)} as App.bin, the same way the original tool does. Keep the USB lead connected until the gauge finishes programming (a few seconds). Don't unplug it while it is working.`, 'Install');
+      const reb = firmware.kind === 'rebooter';
+      const ok = await confirmBox(`Install ${reb ? 'the Rebooter' : 'firmware'}? (experimental)`,
+        `This writes ${baseName(firmware.path)} to App.bin on the gauge (${driveLabel(root)}). Keep the USB lead connected until it says it's finished. If it is interrupted the gauge stays in USB update mode and you can simply install again.`, 'Install');
       if (!ok) return;
-      await api.installFirmware(root);
-      toast('Firmware copied. Wait for the gauge to finish programming.');
+      const r = await api.installFirmware(root);
+      if (r.kind === 'rebooter') {
+        await confirmBox('Rebooter installed: finish step 1',
+          'Unplug the USB lead and make sure the gauge is off (screen blank). Then press and hold the power button until the screen shows "Rebooter" and "Done 0", and let go. After that, plug the gauge back in and install the firmware package (step 2).', 'OK');
+      } else {
+        toast('Firmware written. Unplug the gauge; it starts the new firmware when switched on.');
+      }
     }, { gaugeOp: true }));
     renderFw();
 
@@ -418,7 +425,7 @@
             onInput: (v) => { cfg.global.limitPresets = Math.round(v); }, onCommit: () => { active = Math.min(active, cfg.global.limitPresets - 1); changed(); renderPresets(); } })),
         card('disp', 'Clock', 'The gauge takes its time and date from ReadMe.txt on its drive. This re-saves that file with the PC\'s current time, as the gauge\'s own ReadMe describes.',
           h('div', { class: 'btn-row' }, clockBtn)),
-        card('disp', 'Firmware update', 'Install a firmware package from Fastmate Racing (e.g. firmware_144.bin). Experimental: the install method was worked out from the original tool and hasn\'t been tried on a gauge yet.',
+        card('disp', 'Firmware update', 'Fastmate updates are two steps: install the Rebooter (rebooter144.bin), unplug and hold power until "Done 0", then install the firmware (firmware_144.bin). Experimental: worked out from the gauge\'s bootloader and not yet tried on a gauge.',
           fwInfo,
           h('div', { class: 'btn-row' }, pickBtn, installBtn)),
         card('disp', 'About', null,
@@ -509,7 +516,7 @@
     decode();
 
     const LEVEL = { fault: 'Fault', warn: 'Warning', info: 'Info' };
-    const ORDER = [0x40, 0x41, 0x42, 0x44, 0x45, 0x46, 0x4B, 0x4C, 0x4D, 0x43, 0x47, 0x48, 0x50, 0x51, 0x54, 0x55, 0x56];
+    const ORDER = [0x40, 0x41, 0x42, 0x44, 0x45, 0x46, 0x4B, 0x4C, 0x4D, 0x43, 0x47, 0x48, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18];
     const stepRows = ORDER.map((c) => [c, M.STEPS[c]]).filter(([, s]) => s)
       .map(([c, s]) => h('tr', {}, h('td', { class: 'mono' }, Number(c).toString(16).toUpperCase()), h('td', {}, s.name, ' ', sure(s)), h('td', {}, s.meaning)));
 
