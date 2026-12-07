@@ -81,6 +81,11 @@ function parseGaugeCsv(text) {
       // without the temperature probe the gauge logs 000.0 for all twelve: no temperatures taken
       const temps = Object.values(tyres).flatMap((t) => [t.tempOut, t.tempMid, t.tempIn]);
       if (temps.every((v) => v === 0 || v === null)) for (const t of Object.values(tyres)) { t.tempOut = null; t.tempMid = null; t.tempIn = null; }
+      // average of the tread temperatures that were measured, to 0.1 degree
+      for (const t of Object.values(tyres)) {
+        const got = [t.tempIn, t.tempMid, t.tempOut].filter((v) => v !== null);
+        t.tempAvg = got.length ? Math.round((got.reduce((a, b) => a + b, 0) / got.length) * 10) / 10 : null;
+      }
       const hot = int(get('Hot'));
       const liner = int(get('Liners'));
       readings.push({

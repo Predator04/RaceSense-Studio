@@ -631,13 +631,50 @@
 
   // ---------- readings (RaceSense.CSV) ----------
   let gaugeLog = null; // { source, name, layout, readings, skipped }
+  let selReading = 0; // row shown in the vehicle picture
+  let readVehicle = null; // vehicle used to draw readings (defaults to the active preset's)
+
+  /**
+   * One reading drawn on the vehicle: the tyre's average temperature on the wheel, and beside it
+   * the end (max) pressure and the three tread temperatures laid out as across the tyre (outer
+   * edge on the outside of the vehicle). In 2-tyre mode the gauge logs F. as RF and R. as RR.
+   */
+  function readingPicture(r, veh) {
+    const fmt = (v) => (v === null || v === undefined ? '–' : Number(v).toFixed(1));
+    const TY = {
+      car: { left: [['LF', 'Left front'], ['LR', 'Left rear']], right: [['RF', 'Right front'], ['RR', 'Right rear']], wheels: { LF: 'lf', LR: 'lr', RF: 'rf', RR: 'rr' } },
+      motorcycle: { left: [['RF', 'Front']], right: [['RR', 'Rear']], wheels: { RF: 'f', RR: 'r' } },
+      drag: { left: [['RF', 'Left rear']], right: [['RR', 'Right rear']], wheels: { RF: 'l', RR: 'r' } },
+    }[veh];
+    const box = ([k, name], side) => {
+      const t = r.tyres[k];
+      const temps = [['In', t.tempIn], ['Mid', t.tempMid], ['Out', t.tempOut]];
+      if (side === 'left' && veh !== 'motorcycle') temps.reverse(); // outer edge faces away from the vehicle
+      return h('div', { class: 'rd-tyre' },
+        h('div', { class: 'rd-head' }, h('b', {}, name), h('span', {}, `${fmt(t.endPressure)} psi`, h('small', {}, ` max ${fmt(t.maxPressure)}`))),
+        h('div', { class: 'rd-temps' }, temps.map(([l, v]) => h('div', { class: 'rd-t' }, h('small', {}, l), fmt(v))),
+          h('div', { class: 'rd-t avg' }, h('small', {}, 'Avg'), fmt(t.tempAvg))));
+    };
+    const pic = h('div', { class: `car veh-${veh} rd-pic` });
+    const wheelSet = veh === 'car' ? ['LF', 'RF', 'LR', 'RR'] : veh === 'motorcycle' ? ['RF', 'RR'] : ['xLF', 'xRF', 'RF', 'RR'];
+    for (const k of wheelSet) {
+      if (k.startsWith('x')) { pic.append(h('div', { class: `wheel w-${k.toLowerCase()} off` })); continue; }
+      const cls = TY.wheels[k];
+      const avg = r.tyres[k].tempAvg;
+      pic.append(h('div', { class: `wheel w-${cls}` }), h('div', { class: `rd-avg a-${cls}`, title: 'Average tyre temperature' }, avg === null ? '–' : `${fmt(avg)}°`));
+    }
+    return h('div', { class: 'tyres rd' },
+      h('div', { class: 'tyre-col' }, TY.left.map((t) => box(t, 'left'))),
+      pic,
+      h('div', { class: 'tyre-col' }, TY.right.map((t) => box(t, 'right'))));
+  }
 
   function sectionReadings() {
     const usable = gauge && !gauge.others.length;
     const fmt = (v, dp = 1) => (v === null || v === undefined ? '–' : Number(v).toFixed(dp));
     const loaded = (r, what) => {
       if (!r) return;
-      gaugeLog = r;
+      gaugeLog = r; selReading = 0;
       render();
       const extra = r.skipped ? ` (${r.skipped} line${r.skipped === 1 ? '' : 's'} could not be read)` : '';
       toast(r.readings.length ? `${r.readings.length} reading${r.readings.length === 1 ? '' : 's'} ${what}${extra}` : `No readings stored ${what}${extra}`, r.skipped ? 'warn' : 'ok');
@@ -663,24 +700,44 @@
     ];
 
     if (gaugeLog && gaugeLog.readings.length) {
-      let head; let rows;
+      let thead; let rows;
+      const cell = (v, cls) => ({ v, cls });
       if (gaugeLog.layout === 'tyres') {
-        const W = ['RF', 'RR', 'LR', 'LF'];
-        head = ['Time', 'Car', 'Session', 'Set', 'Hot/cold', ...W.map((w) => `${w} psi`), 'Amb °C', 'Track °C'];
+        const W = [['RF', 'Right front'], ['RR', 'Right rear'], ['LR', 'Left rear'], ['LF', 'Left front']];
+        const SUB = ['psi', 'In', 'Mid', 'Out', 'Avg'];
+        const lead = ['Time', 'Car', 'Session', 'Set', 'Hot/cold'];
+        const tail = ['Amb °C', 'Track °C'];
+        // two header rows: each tyre spans its pressure, the three tread temperatures and their average
+        thead = h('thead', {},
+          h('tr', {}, lead.map((t) => h('th', { rowspan: '2' }, t)), W.map(([, name]) => h('th', { colspan: '5', class: 'grp' }, name)), tail.map((t) => h('th', { rowspan: '2' }, t))),
+          h('tr', { class: 'sub' }, W.flatMap(() => SUB.map((s, i) => h('th', { class: i === 0 ? 'grp-start' : s === 'Avg' ? 'avg' : '' }, s === 'psi' ? 'psi' : `${s} °C`)))));
         rows = gaugeLog.readings.map((r) => [
-          r.time.replace('T', ' '), r.car ?? '–', r.session || '–', r.tyreSet ?? '–',
-          r.hotCold && r.hotCold !== 'none' ? `${r.hotCold}${r.tyreType === 'liner' ? ' · liner' : ''}` : (r.tyreType === 'liner' ? 'liner' : '–'),
-          ...W.map((w) => `${fmt(r.tyres[w].endPressure)} (max ${fmt(r.tyres[w].maxPressure)})`),
-          fmt(r.ambientTemp), fmt(r.trackTemp),
+          cell(r.time.replace('T', ' ')), cell(r.car ?? '–'), cell(r.session || '–'), cell(r.tyreSet ?? '–'),
+          cell(r.hotCold && r.hotCold !== 'none' ? `${r.hotCold}${r.tyreType === 'liner' ? ' · liner' : ''}` : (r.tyreType === 'liner' ? 'liner' : '–')),
+          ...W.flatMap(([w]) => {
+            const t = r.tyres[w];
+            return [cell(`${fmt(t.endPressure)} (max ${fmt(t.maxPressure)})`, 'grp-start'),
+              cell(fmt(t.tempIn)), cell(fmt(t.tempMid)), cell(fmt(t.tempOut)), cell(fmt(t.tempAvg), 'avg')];
+          }),
+          cell(fmt(r.ambientTemp)), cell(fmt(r.trackTemp)),
         ]);
       } else {
-        head = ['Time', 'Pressures (psi)', 'Amb °C'];
-        rows = gaugeLog.readings.map((r) => [r.time.replace('T', ' '), r.pressures.map((v) => fmt(v)).join(', ') || '–', fmt(r.ambientTemp)]);
+        thead = h('thead', {}, h('tr', {}, ['Time', 'Pressures (psi)', 'Amb °C'].map((t) => h('th', {}, t))));
+        rows = gaugeLog.readings.map((r) => [cell(r.time.replace('T', ' ')), cell(r.pressures.map((v) => fmt(v)).join(', ') || '–'), cell(fmt(r.ambientTemp))]);
       }
-      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max).',
-        h('div', { class: 'table-scroll' }, h('table', { class: 'codes readings' },
-          h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))),
-          h('tbody', {}, rows.map((cells) => h('tr', {}, cells.map((c) => h('td', {}, String(c))))))))));
+      if (selReading >= gaugeLog.readings.length) selReading = 0;
+      if (gaugeLog.layout === 'tyres') {
+        const veh = readVehicle || preset().vehicle;
+        const r = gaugeLog.readings[selReading];
+        cards.push(card('temp wide', `Reading · ${r.time.replace('T', ' ')}`, 'Average tread temperature on each tyre, with the inside, middle and outside temperatures and the pressure beside it. Click a row in the table below to show another reading.',
+          row('Show on', 'The log doesn\'t record the vehicle; 2-tyre readings are F. and R.',
+            seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, (v) => { readVehicle = v; render(); })),
+          readingPicture(r, veh)));
+      }
+      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max). For each tyre: inside, middle and outside tread temperature, and their average. – means not measured (no temperature probe).',
+        h('div', { class: 'table-scroll' }, h('table', { class: 'codes readings' }, thead,
+          h('tbody', {}, rows.map((cells, i) => h('tr', { class: i === selReading ? 'sel' : '', title: 'Show this reading on the vehicle',
+            onclick: () => { selReading = i; render(); } }, cells.map((c) => h('td', { class: c.cls || '' }, String(c.v))))))))));
     }
     return [title('Readings', 'global'), h('div', { class: 'grid' }, ...cards)];
   }

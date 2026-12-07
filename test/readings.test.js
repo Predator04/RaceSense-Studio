@@ -30,8 +30,8 @@ test('parses the gauge log layout', () => {
   assert.equal(a.ambientPressure, 1013);
   assert.equal(a.trackTemp, 31.2);
   assert.equal(a.flags, 0);
-  assert.deepEqual(a.tyres.RF, { maxPressure: 28.4, endPressure: 28.1, tempOut: 71.2, tempMid: 74.0, tempIn: 77.9 });
-  assert.deepEqual(a.tyres.LF, { maxPressure: 29.8, endPressure: 29.5, tempOut: 70.0, tempMid: 72.5, tempIn: 74.1 });
+  assert.deepEqual(a.tyres.RF, { maxPressure: 28.4, endPressure: 28.1, tempOut: 71.2, tempMid: 74.0, tempIn: 77.9, tempAvg: 74.4 });
+  assert.deepEqual(a.tyres.LF, { maxPressure: 29.8, endPressure: 29.5, tempOut: 70.0, tempMid: 72.5, tempIn: 74.1, tempAvg: 72.2 });
   const b = readings[1];
   assert.equal(b.tyres.RF.maxPressure, 105);
   assert.equal(b.tyres.RF.tempOut, null);
@@ -84,7 +84,7 @@ test('real gauge number format; no probe means no temperatures', () => {
     + '000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,20.9,0991,000,0,00.0,0,000,0,FP1 ';
   const [r] = R.parseGaugeCsv(`${HEADER}\r\n${row}\r\n`).readings;
   assert.equal(r.time, '2026-12-07T15:40:16');
-  assert.deepEqual(r.tyres.RF, { maxPressure: 1.2, endPressure: 1.1, tempOut: null, tempMid: null, tempIn: null });
+  assert.deepEqual(r.tyres.RF, { maxPressure: 1.2, endPressure: 1.1, tempOut: null, tempMid: null, tempIn: null, tempAvg: null });
   assert.equal(r.ambientPressure, 991);
   assert.equal(r.car, 0);
   assert.equal(r.session, 'FP1');

@@ -24,7 +24,7 @@ scans). Both write the same shape, so other tools only need to read one format.
       "trackTemp": 31.2,
       "flags": 0,
       "tyres": {
-        "RF": { "maxPressure": 28.4, "endPressure": 28.1, "tempOut": 71.2, "tempMid": 74.0, "tempIn": 77.9 },
+        "RF": { "maxPressure": 28.4, "endPressure": 28.1, "tempOut": 71.2, "tempMid": 74.0, "tempIn": 77.9, "tempAvg": 74.4 },
         "RR": { "...": "same fields" },
         "LR": { "...": "same fields" },
         "LF": { "...": "same fields" }
@@ -43,6 +43,7 @@ scans). Both write the same shape, so other tools only need to read one format.
 - Any number the gauge didn't record (or that couldn't be read) is `null`. Readings taken without the temperature probe (all twelve temperatures 0) have `null` temperatures.
 - `hotCold`: `"none"`, `"cold"`, `"hot"` or `"unknown"`. `tyreType`: `"tyre"`, `"liner"` or
   `"unknown"`. `null` when the source has no value.
+- `tempAvg` is the average of the tyre's measured tread temperatures (inside, middle, outside), to 0.1 °C; `null` when none were measured.
 - `flags` is the gauge's raw `Offset` column (record byte 49; bit 0 = packed pressure format).
 - Readings are in the order the source gives them (gauge memory order, not sorted).
 - Readers must ignore fields they don't know. New optional fields don't change `version`.
