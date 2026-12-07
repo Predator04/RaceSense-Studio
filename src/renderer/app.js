@@ -208,7 +208,7 @@
     const keys = TYRES.map((t) => t[0]);
     const slotsOf = Object.fromEntries(TYRES.map((t) => [t[0], t[2]]));
     const valueOf = (k) => p.targetsPsi[slotsOf[k][0]];
-    const many = keys.length === 4 ? 'all four tyres' : 'both tyres';
+    const many = keys.length === 4 ? 'all four tires' : 'both tires';
 
     // Linking only applies while all targets are equal, so reading a gauge with
     // different targets never flattens them by accident.
@@ -231,7 +231,8 @@
         cls: 'press', onInput: (v) => setTyre(t, v), onCommit: () => changed(),
       });
       // temperatures from the reading picked on the Readings page, under the tyre's slider
-      const temps = reading ? h('div', { class: 'press-temps' }, tempBoxes(reading.tyres[LOG_TYRE[t]], veh === 'car' ? t.startsWith('L') : veh === 'drag' && t === 'L')) : null;
+      // always shown; "–" until a reading with temperatures is loaded
+      const temps = h('div', { class: 'press-temps' }, tempBoxes(reading ? reading.tyres[LOG_TYRE[t]] : NO_TEMPS, veh === 'car' ? t.startsWith('L') : veh === 'drag' && t === 'L'));
       return h('div', {}, sliders[t], note ? h('small', { class: 'tyre-note' }, note) : null, temps);
     };
     const reading = shownReading();
@@ -246,15 +247,23 @@
       if (!t.startsWith('x')) wheels[t] = w;
       pic.append(w);
       // average tread temperature of the shown reading, on the wheel
-      if (reading && !t.startsWith('x')) {
-        const avg = reading.tyres[LOG_TYRE[t]].tempAvg;
-        pic.append(h('div', { class: `rd-avg a-${t.toLowerCase()}`, title: 'Average tyre temperature' }, avg === null ? '–' : `${fmt1(avg)}°`));
+      if (!t.startsWith('x')) {
+        const avg = reading ? reading.tyres[LOG_TYRE[t]].tempAvg : null;
+        pic.append(h('div', { class: `rd-avg a-${t.toLowerCase()}`, title: 'Average tire temperature' }, avg === null ? '–' : `${fmt1(avg)}°`));
       }
     }
-    if (veh === 'car') pic.append(h('div', { class: `dir${reading ? ' dim' : ''}` }, p.direction === 'CW' ? '↻' : '↺'));
+    if (veh === 'car') pic.append(h('div', { class: 'dir dim' }, p.direction === 'CW' ? '↻' : '↺'));
     const readingNote = reading
-      ? h('p', { class: 'desc temps-note' }, `Tyre temperatures from the reading at ${reading.time.replace('T', ' ')} (°C). Pick another on the Readings page.`)
-      : h('p', { class: 'desc temps-note' }, 'Tyre temperatures appear here once you read the gauge log on the Readings page.');
+      ? h('p', { class: 'desc temps-note' }, Object.values(reading.tyres).every((x) => x.tempAvg === null)
+        ? `The reading at ${reading.time.replace('T', ' ')} has no temperatures (taken without the temperature probe), so the boxes show –. Pick another on the Readings page.`
+        : `Tire temperatures from the reading at ${reading.time.replace('T', ' ')} (°C). Pick another on the Readings page.`)
+      : h('div', { class: 'temps-note-row' },
+        h('p', { class: 'desc temps-note' }, gauge ? 'Read the gauge log to show each tire\'s temperatures here.' : 'Connect the gauge (or open a saved RaceSense.CSV on the Readings page) to show each tire\'s temperatures here.'),
+        gauge && !gauge.others.length ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => {
+          const r = await api.readGaugeLog(gauge.root);
+          gaugeLog = r; selReading = 0; render();
+          toast(r.readings.length ? `${r.readings.length} readings read from the gauge` : 'No readings stored on the gauge');
+        }, { gaugeOp: true }) }, 'Read gauge log') : null);
 
     const link = h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: linked,
       onchange: async (e) => {
@@ -262,7 +271,7 @@
         if (box.checked && !allEqual()) {
           const first = TYRES[0];
           const v = S.fromPsi(valueOf(first[0]), u).toFixed(decimals(R.step));
-          const ok = await confirmBox('Use one pressure build for all tyres?', `The pressure builds are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
+          const ok = await confirmBox('Use one pressure build for all tires?', `The pressure builds are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
           if (!ok) { box.checked = false; return; }
           keys.forEach((k) => { for (const slot of slotsOf[k]) p.targetsPsi[slot] = valueOf(first[0]); sliders[k].setValue(+v); });
           changed();
@@ -277,8 +286,8 @@
       S.mirrorTargets(v, p.targetsPsi);
       changed(true);
       if (v !== 'car') toast(v === 'drag'
-        ? 'Drag racing uses the gauge\'s 2-tyre mode: measure the left rear when it shows F. and the right rear at R.'
-        : 'Motorcycle uses the gauge\'s 2-tyre mode: F. is the front tyre, R. the rear.');
+        ? 'Drag racing uses the gauge\'s 2-tire mode: measure the left rear when it shows F. and the right rear at R.'
+        : 'Motorcycle uses the gauge\'s 2-tire mode: F. is the front tire, R. the rear.');
     };
 
     const colL = keys.length === 4 ? [tyreSlider(TYRES[0]), tyreSlider(TYRES[1])] : [tyreSlider(TYRES[0])];
@@ -287,10 +296,10 @@
     return [
       title('Pressure', 'preset'),
       h('div', { class: 'grid' },
-        card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tyre mode; a car uses 4 tyres.',
-          row('Vehicle', veh === 'drag' ? 'Rear tyres only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tyres',
+        card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tire mode; a car uses 4 tires.',
+          row('Vehicle', veh === 'drag' ? 'Rear tires only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tires',
             seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
-        card('press wide', 'Pressure builds', 'The pressure build for each tyre. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your values.',
+        card('press wide', 'Pressure builds', 'The pressure build for each tire. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your values.',
           h('div', { class: 'tyres' },
             h('div', { class: 'tyre-col' }, ...colL),
             pic,
@@ -325,7 +334,7 @@
       h('div', { class: 'grid' },
         card('temp', 'Units', 'Temperature units on the gauge. Applies to every preset.',
           row('Temperature units', 'Global', seg([['C', '°C'], ['F', '°F']], g.tempUnits, (v) => { g.tempUnits = v; changed(); }))),
-        card('temp', 'Tyre probe', 'Where each tyre temperature run starts across the tread.',
+        card('temp', 'Tire probe', 'Where each tire temperature run starts across the tread.',
           row('Start measuring at', 'Inner or outer edge of the tread', seg([['in', 'Inner'], ['out', 'Outer']], p.tempStart, (v) => { p.tempStart = v; changed(); }))),
         card('temp', 'Track temperature', 'When the gauge asks for the track temperature.',
           row('Record track temp', null, seg([['user', 'Manual'], ['start', 'At start'], ['end', 'At end']], p.trackTemp, (v) => { p.trackTemp = v; changed(); }))),
@@ -346,20 +355,20 @@
         card('disp', 'Car', 'Identifies the car in the gauge log (RaceSense.CSV).',
           slider({ name: 'Car number', min: 0, max: 255, step: 1, value: p.carNumber, unit: '#',
             onInput: (v) => { p.carNumber = Math.round(v); }, onCommit: () => { changed(); renderPresets(); refreshTitle(); } })),
-        card('disp', 'Mode', 'How many tyres the gauge walks through.',
-          row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tyres'], ['twoTyres', '2 tyres']], p.gaugeMode, (v) => {
+        card('disp', 'Mode', 'How many tires the gauge walks through.',
+          row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tires'], ['twoTyres', '2 tires']], p.gaugeMode, (v) => {
             p.gaugeMode = v;
             // keep the vehicle (Pressure page) in step with the mode
             if (v === 'twoTyres') { p.startTyre = Math.min(p.startTyre, 1); if (p.vehicle === 'car') { p.vehicle = 'motorcycle'; S.mirrorTargets('motorcycle', p.targetsPsi); } }
             else p.vehicle = 'car';
             changed(true);
           }))),
-        card('disp', 'Tyre sequence', 'Which tyre comes first and which way round the car you walk.',
-          row('Start tyre', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
-          row('Direction', two ? 'Not used in 2-tyre mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Anticlockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
-        card('disp', 'Measurement order', 'What the gauge asks for at each tyre.',
+        card('disp', 'Tire sequence', 'Which tire comes first and which way round the car you walk.',
+          row('Start tire', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
+          row('Direction', two ? 'Not used in 2-tire mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Anticlockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
+        card('disp', 'Measurement order', 'What the gauge asks for at each tire.',
           row('Order', null, seg([['pressuresWithTemps', 'P + T'], ['pressuresFirst', 'P first'], ['tempsFirst', 'T first'], ['pressuresOnly', 'P only'], ['tempsOnly', 'T only']], p.ordering, (v) => { p.ordering = v; changed(); }))),
-        card('disp', 'Tyre labels', 'Extra tags recorded with each set of readings.',
+        card('disp', 'Tire labels', 'Extra tags recorded with each set of readings.',
           row('Labels', null, seg([['none', 'None'], ['hotCold', 'Hot / cold'], ['setNo', '+ Set no.'], ['liners', '+ Liners']], p.tyreLabels, (v) => { p.tyreLabels = v; changed(); }))),
       ),
     ];
@@ -661,6 +670,7 @@
   }
   /** Log tyre (RF/RR/LR/LF) for a Pressure-page tyre key; 2-tyre readings are logged as RF (F.) and RR (R.). */
   const LOG_TYRE = { LF: 'LF', LR: 'LR', RF: 'RF', RR: 'RR', F: 'RF', R: 'RR', L: 'RF' };
+  const NO_TEMPS = { tempIn: null, tempMid: null, tempOut: null, tempAvg: null };
   const shownReading = () => (gaugeLog && gaugeLog.layout === 'tyres' && gaugeLog.readings.length
     ? gaugeLog.readings[Math.min(selReading, gaugeLog.readings.length - 1)] : null);
 
@@ -683,7 +693,7 @@
       if (k.startsWith('x')) { pic.append(h('div', { class: `wheel w-${k.toLowerCase()} off` })); continue; }
       const cls = TY.wheels[k];
       const avg = r.tyres[k].tempAvg;
-      pic.append(h('div', { class: `wheel w-${cls}` }), h('div', { class: `rd-avg a-${cls}`, title: 'Average tyre temperature' }, avg === null ? '–' : `${fmt(avg)}°`));
+      pic.append(h('div', { class: `wheel w-${cls}` }), h('div', { class: `rd-avg a-${cls}`, title: 'Average tire temperature' }, avg === null ? '–' : `${fmt(avg)}°`));
     }
     return h('div', { class: 'tyres rd' },
       h('div', { class: 'tyre-col' }, TY.left.map((t) => box(t, 'left'))),
@@ -751,12 +761,12 @@
       if (gaugeLog.layout === 'tyres') {
         const veh = readVehicle || preset().vehicle;
         const r = gaugeLog.readings[selReading];
-        cards.push(card('temp wide', `Reading · ${r.time.replace('T', ' ')}`, 'Average tread temperature on each tyre, with the inside, middle and outside temperatures and the pressure beside it. Click a row in the table below to show another reading.',
-          row('Show on', 'The log doesn\'t record the vehicle; 2-tyre readings are F. and R.',
+        cards.push(card('temp wide', `Reading · ${r.time.replace('T', ' ')}`, 'Average tread temperature on each tire, with the inside, middle and outside temperatures and the pressure beside it. Click a row in the table below to show another reading.',
+          row('Show on', 'The log doesn\'t record the vehicle; 2-tire readings are F. and R.',
             seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, (v) => { readVehicle = v; render(); })),
           readingPicture(r, veh)));
       }
-      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max). For each tyre: inside, middle and outside tread temperature, and their average. – means not measured (no temperature probe).',
+      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max). For each tire: inside, middle and outside tread temperature, and their average. – means not measured (no temperature probe).',
         h('div', { class: 'table-scroll' }, h('table', { class: 'codes readings' }, thead,
           h('tbody', {}, rows.map((cells, i) => h('tr', { class: i === selReading ? 'sel' : '', title: 'Show this reading on the vehicle',
             onclick: () => { selReading = i; render(); } }, cells.map((c) => h('td', { class: c.cls || '' }, String(c.v))))))))));
@@ -902,7 +912,7 @@
 
   /** The drive the user is looking at; main refuses the operation if it changed meanwhile. */
   function targetRoot() {
-    if (!gauge) throw new Error('Tyre gauge not connected.');
+    if (!gauge) throw new Error('Tire gauge not connected.');
     if (gauge.others.length) throw new Error(`More than one gauge drive is connected (${[gauge.root, ...gauge.others].map(driveLabel).join(', ')}). Unplug the others first.`);
     return gauge.root;
   }
@@ -930,7 +940,21 @@
       // don't rebuild the Device page mid-operation (that would re-enable its buttons)
       if (section === 'device' && !gaugeOpRunning) render();
     }
+    // a gauge just appeared (or was there at start-up): load its log so the tyre temperatures
+    // show on the Pressure and Readings pages without a trip to Readings first
+    if (gauge && !gauge.others.length && before !== after) autoReadLog(gauge.root);
     pollGauge.started = true;
+  }
+
+  async function autoReadLog(root) {
+    if (gaugeOpRunning) return;
+    try {
+      const r = await api.readGaugeLog(root);
+      gaugeLog = r; selReading = 0;
+      if (section === 'pressure' || section === 'readings') render();
+    } catch (e) {
+      api.log('warn', `auto read of the gauge log: ${errMsg(e)}`);
+    }
   }
 
   function loadConfig(c, from, warnings) {

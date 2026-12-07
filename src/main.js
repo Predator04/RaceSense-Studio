@@ -320,7 +320,7 @@ function findGauge() {
 /** Find the gauge and make sure it is the drive the user saw (`expectedRoot`) and the only one. */
 async function requireGauge(expectedRoot) {
   const g = await findGauge();
-  if (!g) throw new UserError('Tyre gauge not connected. Plug it in with the USB lead and wait for its drive to appear.');
+  if (!g) throw new UserError('Tire gauge not connected. Plug it in with the USB lead and wait for its drive to appear.');
   if (g.others.length) throw new UserError(`More than one gauge drive is connected (${[g.root, ...g.others].join(', ')}). Unplug the others and try again.`);
   if (expectedRoot !== undefined && g.root !== expectedRoot) {
     throw new UserError(`The gauge is now on ${g.root} instead of ${expectedRoot}. Check it is the right device and try again.`);

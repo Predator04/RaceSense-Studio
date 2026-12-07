@@ -2,7 +2,7 @@
 
 # RaceSense Studio
 
-**A modern Windows setup app for the RaceSense tyre-pressure and temperature gauge.**
+**A modern Windows setup app for the RaceSense tire-pressure and temperature gauge.**
 
 Every setting on one clean page: sliders for numbers, toggles for choices, grouped by what they do.
 
@@ -99,14 +99,14 @@ The preset tabs sit along the top of every settings page.
 
 | Setting | Scope | Options |
 |---|---|---|
-| **Vehicle** | Preset | Car (4 tyres), Motorcycle (front and rear) or Drag racing (rear tyres only). Motorcycle and drag racing use the gauge's 2-tyre mode, which labels the tyres "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
-| **Pressure builds** | Preset | One slider per tyre, laid out around a picture of the vehicle. Once the gauge log is read (Readings page), each tyre also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
-| **Same pressure build for all tyres** | — | When on, moving one slider moves all four. It only links tyres that are already equal; if they differ it asks before making them the same. |
+| **Vehicle** | Preset | Car (4 tires), Motorcycle (front and rear) or Drag racing (rear tires only). Motorcycle and drag racing use the gauge's 2-tire mode, which labels the tires "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
+| **Pressure builds** | Preset | One slider per tire, laid out around a picture of the vehicle. Under each slider are In, Mid, Out and Avg temperature boxes; they fill in when the gauge log is read (automatically when the gauge connects, or with Read gauge log). Each tire also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
+| **Same pressure build for all tires** | — | When on, moving one slider moves all four. It only links tires that are already equal; if they differ it asks before making them the same. |
 | **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your pressure builds (the gauge stores all four units). |
 | **Show as** | Preset | **Actual** pressure, or **Offset** (difference from the pressure build). |
 | **Resolution** | Preset | Normal, or High (one extra decimal place). |
 
-The car diagram marks the **start tyre** with a **1** and shows the walking **direction** (↻ / ↺).
+The car diagram marks the **start tire** with a **1** and shows the walking **direction** (↻ / ↺).
 
 ### Temperature
 
@@ -125,11 +125,11 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 | Setting | Scope | Options |
 |---|---|---|
 | **Car number** | Preset | 0–255. Written into the gauge's log (`RaceSense.CSV`). |
-| **Gauge mode** | Preset | Gauge only, 4 tyres, 2 tyres |
-| **Start tyre** | Preset | RF, RR, LR, LF (Front / Rear in 2-tyre mode) |
-| **Direction** | Preset | Clockwise or Anticlockwise round the car (not used in 2-tyre mode) |
+| **Gauge mode** | Preset | Gauge only, 4 tires, 2 tires |
+| **Start tire** | Preset | RF, RR, LR, LF (Front / Rear in 2-tire mode) |
+| **Direction** | Preset | Clockwise or Anticlockwise round the car (not used in 2-tire mode) |
 | **Measurement order** | Preset | P + T, P first, T first, P only, T only |
-| **Tyre labels** | Preset | None, Hot / cold, + Set no., + Liners |
+| **Tire labels** | Preset | None, Hot / cold, + Set no., + Liners |
 
 ### Display
 
@@ -158,7 +158,7 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 | **Gauge connection** | Which drive the gauge is on and which of its files were found. |
 | **Battery** | Explains why the level isn't available yet. |
 | **Presets** | How many presets the gauge lets you choose from (1–7). |
-| **Readings** | Reads the gauge's last 64 readings (`RaceSense.CSV`) or a saved copy, shows them in a table and on a picture of the vehicle (each tyre's average temperature on the wheel, with its inside, middle and outside temperatures), and exports them as JSON (psi and °C; format in [docs/READINGS_JSON.md](docs/READINGS_JSON.md), shared with the phone app) or saves a CSV copy. |
+| **Readings** | Reads the gauge's last 64 readings (`RaceSense.CSV`) or a saved copy, shows them in a table and on a picture of the vehicle (each tire's average temperature on the wheel, with its inside, middle and outside temperatures), and exports them as JSON (psi and °C; format in [docs/READINGS_JSON.md](docs/READINGS_JSON.md), shared with the phone app) or saves a CSV copy. |
 | **Gauge tips** | From the manual and Fastmate's FAQ: plug in only when the gauge is off, hardware reset (hold the bottom button 15 s), charging, 64-log memory, factory reset vs memory clear, phone NFC and probe tips. |
 | **Clock** | **Set gauge clock** sets the gauge's time and date from the PC. The gauge reads its clock from when `ReadMe.txt` was last saved, so the app updates that saved time (the file's contents aren't changed). Unplug the gauge afterwards to apply it. |
 | **Firmware update** | Fastmate's two steps: install the Rebooter (`rebooter144.bin`), unplug and hold power until the screen shows "Rebooter / Done 0", then install the firmware (`firmware_144.bin`). The app checks the package, builds the 64 KB `App.bin` image with the checksum header the gauge's bootloader checks, and writes it in place page by page. If a write is interrupted the bootloader refuses the half-written firmware and stays in USB update mode, so you can install again. **Restore previous firmware** writes back a copy the app saved before an earlier install (or the exact image it installed), with a fresh checksum header. **Experimental:** tested against an emulation of the bootloader, not yet on a real gauge. See [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md). |

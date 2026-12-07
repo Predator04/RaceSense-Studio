@@ -333,3 +333,4 @@ table.codes.readings tbody tr.sel td { background: rgba(255, 122, 69, .12); }
 .press-temps { margin-top: 10px; }
 .car .dir.dim { opacity: .2; }
 .temps-note { margin: 12px 0 0; }
+.temps-note-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; } .temps-note-row .temps-note { margin: 0; }
