@@ -104,7 +104,39 @@ function bootCheck(img) {
   return { boots: true, words: n };
 }
 
+/**
+ * Turn a saved 64 KB App.bin (a backup read off the gauge, or an image this app installed) back
+ * into something safe to write. Returns {ok, image, kind, verified, codeBytes} or {ok:false, problem}.
+ *
+ * Reading App.bin from the gauge returns an info block in place of the header (sector 5), so a
+ * backup's header can't be trusted. The code from 0x200 on is a straight copy of flash, so the
+ * header is recomputed over it. `verified` is true only when the saved header already matched
+ * (an image the app wrote itself), i.e. the code is known to be complete.
+ */
+function imageFromBackup(buf) {
+  buf = Buffer.from(buf);
+  const fail = (problem) => ({ ok: false, problem });
+  if (buf.length !== APP_SIZE) return fail(`It is ${buf.length.toLocaleString()} bytes; an App.bin backup is exactly ${APP_SIZE.toLocaleString()}.`);
+  const code = buf.subarray(APP_CODE);
+  let end = code.length;
+  while (end > 0 && code[end - 1] === 0xFF) end--;
+  if (end < 0x200) return fail('It is blank: there was no firmware on the gauge when it was saved.');
+  const sp = code.readUInt32LE(0);
+  const reset = code.readUInt32LE(4);
+  if (sp < 0x20000000 || sp > 0x20040000 || sp % 4) return fail('It does not start with a valid stack address, so it is not gauge firmware.');
+  if (!(reset & 1) || reset < VTOR || reset >= VTOR + end) return fail('Its start address is outside the program, so it is not gauge firmware.');
+  const kind = has(buf, 'Rebooter') && has(buf, 'Done %d') ? 'rebooter' : 'firmware';
+  const verified = bootCheck(buf).boots;
+  const words = Math.ceil(end / 4);
+  const img = Buffer.from(buf);
+  img.fill(0, 0, APP_CODE);
+  img.writeUInt32LE(words, 0);
+  img.writeUInt32LE(crc(img.subarray(APP_CODE, APP_CODE + words * 4), CRC_INIT), 4);
+  img.writeUInt32LE(CRC_INIT, 8);
+  return { ok: true, image: img, kind, verified, codeBytes: end };
+}
+
 module.exports = {
-  inspectPackage, buildAppImage, bootCheck, crc,
+  inspectPackage, buildAppImage, imageFromBackup, bootCheck, crc,
   APP_SIZE, APP_CODE, APP_BASE, VTOR, PKG_README, PAGE: 0x800,
 };

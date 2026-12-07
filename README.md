@@ -145,7 +145,8 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 
 | Setting | Scope | Options |
 |---|---|---|
-| **Session labels** | Global | Up to 8 names, 4 characters each (e.g. FP1, Q, R1). The first blank one ends the list on the gauge; later boxes are dimmed. |
+| **Session labels** | Global | Up to 8 names, 4 characters each (e.g. FP1, Q, R1). Use at least 2. The first blank one ends the list on the gauge (later boxes are dimmed); a blank first label turns labelling off. |
+| **Gauge setup menu** | Global | Open or Locked. Locked turns off the gauge's own Setup menu (and advanced recall) so settings only come from this app, like Fastmate's `NoSetup.bin`. |
 
 ### Device
 
@@ -156,8 +157,9 @@ The car diagram marks the **start tyre** with a **1** and shows the walking **di
 | **Gauge connection** | Which drive the gauge is on and which of its files were found. |
 | **Battery** | Explains why the level isn't available yet. |
 | **Presets** | How many presets the gauge lets you choose from (1–7). |
+| **Gauge tips** | From the manual and Fastmate's FAQ: plug in only when the gauge is off, hardware reset (hold the bottom button 15 s), charging, 64-log memory, factory reset vs memory clear, phone NFC and probe tips. |
 | **Clock** | **Set gauge clock** sets the gauge's time and date from the PC. The gauge reads its clock from when `ReadMe.txt` was last saved, so the app updates that saved time (the file's contents aren't changed). Unplug the gauge afterwards to apply it. |
-| **Firmware update** | Fastmate's two steps: install the Rebooter (`rebooter144.bin`), unplug and hold power until the screen shows "Rebooter / Done 0", then install the firmware (`firmware_144.bin`). The app checks the package, builds the 64 KB `App.bin` image with the checksum header the gauge's bootloader checks, and writes it in place page by page. If a write is interrupted the bootloader refuses the half-written firmware and stays in USB update mode, so you can install again. **Experimental:** tested against an emulation of the bootloader, not yet on a real gauge. See [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md). |
+| **Firmware update** | Fastmate's two steps: install the Rebooter (`rebooter144.bin`), unplug and hold power until the screen shows "Rebooter / Done 0", then install the firmware (`firmware_144.bin`). The app checks the package, builds the 64 KB `App.bin` image with the checksum header the gauge's bootloader checks, and writes it in place page by page. If a write is interrupted the bootloader refuses the half-written firmware and stays in USB update mode, so you can install again. **Restore previous firmware** writes back a copy the app saved before an earlier install (or the exact image it installed), with a fresh checksum header. **Experimental:** tested against an emulation of the bootloader, not yet on a real gauge. See [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md). |
 | **About** | App version, and a button to show the log file. |
 | **App updates** | Update status, **Check for updates**, and **Restart and update** when a new version is ready. |
 

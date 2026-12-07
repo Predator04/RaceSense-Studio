@@ -89,6 +89,9 @@
       const q = toast.queued; toast.queued = null;
       if (q) toast(q[0], q[1]);
     };
+    // errors interrupt a screen reader; status messages wait their turn
+    t.setAttribute('aria-live', kind === 'err' ? 'assertive' : 'polite');
+    t.setAttribute('role', kind === 'err' ? 'alert' : 'status');
     t.replaceChildren(document.createTextNode(msg));
     toast.hasAction = !!action;
     if (action) {
@@ -103,15 +106,19 @@
     toast.t = setTimeout(hide, action ? 8000 : kind === 'err' ? 7000 : kind === 'warn' ? 6000 : 3200);
   }
 
-  function confirmBox(title, body, okText = 'Continue') {
+  let confirmOpen = null;
+  async function confirmBox(title, body, okText = 'Continue') {
     const d = $('#confirm');
+    // wait for an open dialog to finish closing, so its 'close' event can't answer this one
+    while (confirmOpen) await confirmOpen.catch(() => {});
     $('#confirmTitle').textContent = title;
     $('#confirmBody').textContent = body;
     $('#confirmOk').textContent = okText;
     d.returnValue = '';
-    if (d.open) d.close();
+    const p = new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    confirmOpen = p.finally(() => { confirmOpen = null; });
     d.showModal();
-    return new Promise((res) => d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }));
+    return p;
   }
 
   function changed(rerender = false) {
@@ -347,16 +354,23 @@
       });
       return inp;
     });
+    const labelNote = h('p', { class: 'note', role: 'status' });
     const markEnds = () => {
       const end = g.sessionLabels.findIndex((s) => !s);
       inputs.forEach((inp, i) => inp.classList.toggle('end', end !== -1 && i > end));
+      const used = end === -1 ? 8 : end;
+      // per the gauge manual: a blank first label turns labelling off, and at least 2 are needed
+      labelNote.textContent = used === 0 ? 'Session labelling is off (first label blank).'
+        : used === 1 ? 'The gauge needs at least 2 labels; with only one, add a second or clear it to turn labelling off.' : '';
+      labelNote.hidden = !labelNote.textContent;
     };
     markEnds();
     return [
       title('Sessions', 'global'),
       h('div', { class: 'grid' },
-        card('disp wide', 'Session labels', 'Up to 8 session names (max 4 characters). The first blank label ends the list on the gauge.',
-          h('div', { class: 'labels' }, inputs.map((inp, i) => h('div', { class: 'lab' }, h('small', {}, `Session ${i + 1}`), inp))))),
+        card('disp wide', 'Session labels', 'Up to 8 session names (max 4 characters), e.g. FP1, Q, R1. Use at least 2. The first blank label ends the list; leave the first blank to turn labelling off. After readings the gauge lets you scroll the list and pick one.',
+          h('div', { class: 'labels' }, inputs.map((inp, i) => h('div', { class: 'lab' }, h('small', {}, `Session ${i + 1}`), inp))),
+          labelNote)),
     ];
   }
 
@@ -381,24 +395,47 @@
     installBtn.addEventListener('click', () => busy(installBtn, async () => {
       const root = gauge && gauge.root;
       const reb = firmware.kind === 'rebooter';
-      const ok = await confirmBox(`Install ${reb ? 'the Rebooter' : 'firmware'}? (experimental)`,
-        `This writes ${baseName(firmware.path)} to App.bin on the gauge (${driveLabel(root)}). Keep the USB lead connected until it says it's finished. If it is interrupted the gauge stays in USB update mode and you can simply install again.`, 'Install');
+      const ok = await confirmBox(`Install ${reb ? 'the Rebooter (step 1)' : 'firmware'}? (experimental)`,
+        `This writes ${baseName(firmware.path)} to App.bin on the gauge (${driveLabel(root)}). Keep the USB lead connected until it says it's finished. If this copy is interrupted the gauge stays in USB update mode and you can install again.` +
+        (reb ? '\n\nWARNING: after this copy, the Rebooter replaces the gauge\'s bootloader when you switch the gauge on. If the gauge loses power during that step it can be bricked (only a hardware programmer could fix it). Charge the gauge fully first. Only use the Rebooter if Fastmate\'s instructions for your update call for it.' : ''), 'Install');
       if (!ok) return;
       const r = await api.installFirmware(root);
       if (r.kind === 'rebooter') {
-        await confirmBox('Rebooter installed: finish step 1',
-          'Unplug the USB lead and make sure the gauge is off (screen blank). Then press and hold the power button until the screen shows "Rebooter" and "Done 0", and let go. After that, plug the gauge back in and install the firmware package (step 2).', 'OK');
+        await confirmBox('Rebooter copied: finish step 1',
+          'Make sure the gauge is charged. Unplug the USB lead and make sure the gauge is off (screen blank). Then press and hold the power button until the screen shows "Rebooter" and "Done 0", and let go.\n\nDo not press buttons or let the battery run down while it shows "Rebooter".\n\nAfter that, turn it off, plug it back in and install the firmware package (step 2).', 'OK');
       } else {
         toast('Firmware written. Unplug the gauge; it starts the new firmware when switched on.');
       }
+      if (r.warning) toast(r.warning, 'warn');
     }, { gaugeOp: true }));
     renderFw();
 
     const pickBtn = h('button', { class: 'btn' }, 'Choose package…');
-    pickBtn.addEventListener('click', () => busy(pickBtn, async () => {
-      const r = await api.pickFirmware();
-      if (r) { firmware = r; renderFw(); if (!r.looksValid) toast(`Not a RaceSense firmware package: ${r.problem}`, 'warn'); }
-    }));
+    pickBtn.addEventListener('click', () => {
+      if (gaugeOpRunning) { toast('Wait for the current gauge operation to finish.', 'warn'); return; }
+      busy(pickBtn, async () => {
+        const r = await api.pickFirmware();
+        if (r) { firmware = r; renderFw(); if (!r.looksValid) toast(`Not a RaceSense firmware package: ${r.problem}`, 'warn'); }
+      });
+    });
+
+    const restoreBtn = h('button', { class: 'btn ghost', disabled: !gauge || gaugeOpRunning, title: gauge ? 'Write back firmware saved before an earlier install' : 'Connect the gauge first' }, 'Restore previous firmware…');
+    restoreBtn.addEventListener('click', () => busy(restoreBtn, async () => {
+      const root = gauge && gauge.root;
+      const b = await api.pickRestore();
+      if (!b) return;
+      if (!b.ok) { toast(`Can't restore ${baseName(b.path)}: ${b.problem}`, 'warn'); return; }
+      const when = new Date(b.saved).toLocaleString();
+      const ok = await confirmBox('Restore previous firmware? (experimental)',
+        `This writes the firmware saved in ${baseName(b.path)} (${when}) back to App.bin on the gauge (${driveLabel(root)}). ` +
+        (b.verified
+          ? 'This copy was made by this app when it installed that firmware, so it is known to be complete.'
+          : 'This copy was read off the gauge before an install. The app checks it is gauge firmware and that it wasn\'t saved after an unfinished write, but can\'t prove every byte; if the gauge misbehaves afterwards, install a Fastmate package.') +
+        ' Keep the USB lead connected until it says it\'s finished.', 'Restore');
+      if (!ok) return;
+      const r = await api.restoreFirmware(root);
+      toast(r.warning || 'Firmware restored. Unplug the gauge; it starts that firmware when switched on.', r.warning ? 'warn' : 'ok');
+    }, { gaugeOp: true }));
 
     const clockBtn = h('button', { class: 'btn', disabled: !gauge, title: gauge ? '' : 'Connect the gauge first' }, 'Set gauge clock');
     clockBtn.addEventListener('click', () => busy(clockBtn, async () => {
@@ -423,11 +460,25 @@
         card('disp', 'Presets', 'How many presets the gauge lets you choose from. Use + on the tab bar to add one.',
           slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: 'of 7',
             onInput: (v) => { cfg.global.limitPresets = Math.round(v); }, onCommit: () => { active = Math.min(active, cfg.global.limitPresets - 1); changed(); renderPresets(); } })),
+        card('disp', 'Gauge setup menu', 'Locked stops anyone changing settings on the gauge itself (and hides advanced recall), so settings only come from this app. Same as Fastmate\'s NoSetup.bin. Takes effect when written to the gauge.',
+          seg([['open', 'Open'], ['locked', 'Locked']], cfg.global.setupLocked ? 'locked' : 'open', (v) => { cfg.global.setupLocked = v === 'locked'; changed(); })),
         card('disp', 'Clock', 'The gauge takes its time and date from ReadMe.txt on its drive. This re-saves that file with the PC\'s current time, as the gauge\'s own ReadMe describes.',
           h('div', { class: 'btn-row' }, clockBtn)),
         card('disp', 'Firmware update', 'Fastmate updates are two steps: install the Rebooter (rebooter144.bin), unplug and hold power until "Done 0", then install the firmware (firmware_144.bin). Experimental: worked out from the gauge\'s bootloader and not yet tried on a gauge.',
           fwInfo,
-          h('div', { class: 'btn-row' }, pickBtn, installBtn)),
+          h('div', { class: 'btn-row' }, pickBtn, installBtn),
+          h('p', { class: 'desc' }, 'Before every install the app saves the gauge\'s current firmware on this PC. Restore writes one of those back.'),
+          h('div', { class: 'btn-row' }, restoreBtn)),
+        card('disp wide', 'Gauge tips', 'From the RaceSense manual and Fastmate\'s FAQ.',
+          h('dl', { class: 'kv' },
+            h('dt', {}, 'Connecting'), h('dd', {}, 'Turn the gauge OFF (hold ON), then plug it in. It only shows up as a USB drive when it was off.'),
+            h('dt', {}, 'Frozen gauge'), h('dd', {}, 'Hardware reset: hold the bottom (SELECT) button for 15 seconds until it restarts. Settings and readings are kept.'),
+            h('dt', {}, 'Stuck in USB mode'), h('dd', {}, 'If it always comes up as a drive and never runs, the firmware failed its check: install the firmware package again (or Restore previous firmware).'),
+            h('dt', {}, 'Charging'), h('dd', {}, 'Turn it off and charge about 2 hours (2–3 h from empty). Don\'t leave it on charge overnight. It won\'t charge below 0 °C or above 40 °C. The battery icon shows voltage, so it can drop a little after charging.'),
+            h('dt', {}, 'Memory'), h('dd', {}, 'Holds the last 64 sets of readings; the oldest is overwritten. Copy RaceSense.CSV off the drive to keep them.'),
+            h('dt', {}, 'Factory reset'), h('dd', {}, 'Gauge Setup menu → Factory: deletes all readings AND presets. Memory clear deletes readings only.'),
+            h('dt', {}, 'Phone app'), h('dd', {}, 'Tap the phone to the NFC logo (iPhone: press SCAN first). Remove thick phone cases if it won\'t read.'),
+            h('dt', {}, 'Probe'), h('dd', {}, 'Set the needle depth to 3–5 mm, push in straight into a tread block, and wait 3–4 s until the arrows go.'))),
         card('disp', 'About', null,
           h('dl', { class: 'kv' },
             h('dt', {}, 'App'), h('dd', {}, appInfo ? `${appInfo.name} v${appInfo.version}` : '—'),
@@ -741,7 +792,7 @@
     const ok = await confirmBox('Write setup to gauge?', `Replaces Setup.bin on the gauge (${driveLabel(root)}) with these ${cfg.global.limitPresets} preset(s) and global settings. The current Setup.bin is backed up on this PC first.`, 'Write');
     if (!ok) return;
     const r = await api.writeSetupToGauge(cfg, root);
-    toast(`Setup written to ${driveLabel(r.root)}. Unplug the gauge to use it.`);
+    toast(r.warning ? `Setup written to ${driveLabel(r.root)}, but: ${r.warning}` : `Setup written to ${driveLabel(r.root)}. Unplug the gauge to use it.`, r.warning ? 'warn' : 'ok');
   }, { gaugeOp: true }));
 
   // ---------- start ----------

@@ -286,3 +286,5 @@ table.codes td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertic
 table.codes td:first-child { color: var(--accent); font-weight: 700; width: 60px; }
 table.codes td:nth-child(2) { white-space: nowrap; }
 table.codes td:last-child { color: var(--muted); }
+
+#confirmBody { white-space: pre-line; }

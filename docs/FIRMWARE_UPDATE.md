@@ -69,6 +69,18 @@ App.bin[0x200..] = package[0x1000..], rest 0xFF
 v1.44 values: firmware 15,970 words, CRC `c879c3f8`; Rebooter 14,896 words, CRC `da0e1f30`.
 The original tool's exact header values weren't traced; any self-consistent header passes.
 
+## Restoring earlier firmware
+
+Before each install the app copies the gauge's `App.bin` to the backups folder (`App-<time>.bin`),
+and after a firmware install it also keeps the exact image it wrote (`Installed-<time>.bin`).
+Reading `App.bin` off the gauge gives an info block in place of the header, so **Restore previous
+firmware** recomputes the header over the code (trailing 0xFF trimmed) before writing. Images the
+app wrote itself already carry a matching header and are marked verified; a copy read off a
+half-updated gauge could be incomplete, and then the rebuilt image may still pass the check.
+Rebooter and blank backups are refused. The app sets a marker before every firmware write and
+clears it only when the write finished; an `App.bin` copied off the gauge while that marker is
+set is saved as `App-incomplete-<time>.bin` and Restore refuses it.
+
 ## The Rebooter
 
 The Rebooter is an ordinary app in the same slot. When run (unplug, hold power) it erases the

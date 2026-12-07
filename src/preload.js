@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('gaugeAPI', {
   saveSetupFile: (cfg) => call('file:saveSetup', cfg),
   pickFirmware: () => call('firmware:pick'),
   installFirmware: (root) => call('firmware:install', root),
+  pickRestore: () => call('firmware:pickRestore'),
+  restoreFirmware: (root) => call('firmware:restore', root),
   appInfo: () => call('app:info'),
   openLog: () => call('app:openLog'),
   updateStatus: () => call('update:status'),

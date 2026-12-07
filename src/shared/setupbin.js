@@ -59,6 +59,7 @@
         dateFormat: 'dmy',
         limitPresets: 1,
         sessionLabels: ['FP1', 'FP2', 'Q', 'R1', 'R2', '', '', ''],
+        setupLocked: false,
       },
       presets: Array.from({ length: MAX_PRESETS }, defaultPreset),
     };
@@ -92,6 +93,9 @@
         dateFormat: pick(DATE_FMT, (tu >> 1) % 3),
         limitPresets: Math.min(Math.max(u32(b0 + 0x84), 1), MAX_PRESETS),
         sessionLabels: labels,
+        // Fastmate's NoSetup.bin is a default setup with only this byte set: it turns off the
+        // gauge's own Setup menu (and advanced recall), per the gauge manual
+        setupLocked: u8[b0 + 0x8e] !== 0,
       },
       presets: [],
     };
@@ -139,6 +143,7 @@
         limitPresets: Math.min(Math.max(Math.round(num(g.limitPresets, 1)), 1), MAX_PRESETS),
         sessionLabels: Array.from({ length: 8 }, (_, i) =>
           String(labels[i] ?? '').replace(/[^\x20-\x7e]/g, '').slice(0, 4)),
+        setupLocked: g.setupLocked === true,
       },
       presets: [],
     };
@@ -196,9 +201,14 @@
     return { ok: true, warnings: [...new Set(warnings)] };
   }
 
-  function encode(input) {
+  /**
+   * Build a Setup.bin. With `base` (the gauge's current 2048-byte file), every field this app
+   * knows is written over a copy of it, so bytes we don't model yet are kept as they were.
+   */
+  function encode(input, base) {
     const cfg = normalize(input);
-    const u8 = new Uint8Array(SIZE);
+    const u8 = base && base.length === SIZE ? Uint8Array.from(base) : new Uint8Array(SIZE);
+    for (let i = 0; i < 8; i++) u8.fill(0, blk(i >> 1) + 0x78 + 4 * (i & 1), blk(i >> 1) + 0x7c + 4 * (i & 1));
     const dv = new DataView(u8.buffer);
     const w32 = (o, v) => dv.setUint32(o, v >>> 0, true);
     const g = cfg.global;
@@ -213,7 +223,9 @@
       w32(o + 0x08, pr.startTyre & 3);
       w32(o + 0x0c, (pr.direction === 'CCW' ? 1 : 0) | (pr.tempStart === 'out' ? 2 : 0));
       w32(o + 0x10, pr.displayResolution === 'high' ? 1 : 0);
-      w32(o + 0x1c, bright);
+      // the gauge reads brightness from preset 1; the original tool writes it to every block except
+      // that block 6 sometimes holds another value there, which a base file keeps
+      if (!base || p !== 5) w32(o + 0x1c, bright);
       w32(o + 0x20, tu);
       w32(o + 0x24, pr.display === 'offset' ? 1 : 0);
       UNITS.forEach((unit, ui) => {
@@ -226,6 +238,7 @@
       u8[o + 0x8d] = Math.max(TYRE_LABELS.indexOf(pr.tyreLabels), 0);
     }
     w32(blk(0) + 0x84, Math.min(Math.max(g.limitPresets | 0, 1), MAX_PRESETS));
+    u8[blk(0) + 0x8e] = g.setupLocked ? 1 : 0;
     (g.sessionLabels || []).slice(0, 8).forEach((lab, i) => {
       const o = blk(i >> 1) + 0x78 + 4 * (i & 1);
       const s = String(lab || '').replace(/[^\x20-\x7e]/g, '').slice(0, 4);

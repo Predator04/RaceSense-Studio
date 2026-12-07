@@ -133,6 +133,48 @@ test('the old method (copy the whole package as App.bin) would not boot', () => 
   }
 });
 
+/** What reading App.bin off the gauge gives: flash, except sector 5 (header) is an info block. */
+function readOffGauge(img) {
+  const b = Buffer.from(img);
+  b.fill(0, 0, 512);
+  b.write('RS\x01\x2c\x09\x00\x00\x00\x40\x00\x00\x00', 0, 'latin1');
+  return b;
+}
+
+test('restore: a backup read off the gauge is rebuilt into a bootable image of the same program', () => {
+  for (const [name, pkg] of packages()) {
+    if (name.includes('rebooter')) continue;
+    const orig = F.buildAppImage(pkg);
+    const backup = readOffGauge(orig);
+    assert.strictEqual(F.bootCheck(backup).boots, false, `${name}: raw backup header should not pass`);
+    const r = F.imageFromBackup(backup);
+    assert.ok(r.ok, `${name}: ${r.problem}`);
+    assert.strictEqual(r.kind, 'firmware');
+    assert.strictEqual(r.verified, false);
+    assert.ok(F.bootCheck(r.image).boots, name);
+    assert.ok(r.image.subarray(F.APP_CODE).equals(orig.subarray(F.APP_CODE)), `${name}: program changed`);
+    // and through the emulated gauge, over a different firmware
+    const flash = new GaugeFlash(F.buildAppImage(packages()[1][1]));
+    flash.writeFile(r.image);
+    assert.ok(F.bootCheck(flash.mem).boots, name);
+  }
+});
+
+test('restore: an image this app installed is marked verified', () => {
+  const r = F.imageFromBackup(F.buildAppImage(syntheticPackage()));
+  assert.ok(r.ok && r.verified && F.bootCheck(r.image).boots);
+});
+
+test('restore: blank, wrong-size, junk and Rebooter backups are handled', () => {
+  assert.strictEqual(F.imageFromBackup(Buffer.alloc(F.APP_SIZE, 0xFF)).ok, false);
+  assert.strictEqual(F.imageFromBackup(Buffer.alloc(F.APP_SIZE, 0)).ok, false);
+  assert.strictEqual(F.imageFromBackup(Buffer.alloc(1000)).ok, false);
+  assert.strictEqual(F.imageFromBackup(syntheticPackage()).ok, false); // a package, not an App.bin
+  const reb = F.imageFromBackup(readOffGauge(F.buildAppImage(syntheticPackage(50001, 'Rebooter\0Done %d\0'))));
+  assert.ok(reb.ok);
+  assert.strictEqual(reb.kind, 'rebooter'); // main.js refuses to restore this
+});
+
 test('writeInPlace overwrites without truncating and refuses a size mismatch', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-fw-'));
   try {

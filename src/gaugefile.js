@@ -21,7 +21,10 @@ const path = require('node:path');
 
 const PAGE = 0x800;
 
-class GaugeWriteError extends Error {}
+class GaugeWriteError extends Error {
+  /** `nothingWritten`: the file was left untouched (e.g. wrong size), so there is nothing to undo. */
+  constructor(message, { nothingWritten = false } = {}) { super(message); this.nothingWritten = nothingWritten; }
+}
 
 /**
  * Overwrite `target` in place with `bytes`, page by page. The file must already exist with
@@ -33,11 +36,11 @@ async function writeInPlace(target, bytes, { onProgress, compareFrom = 0 } = {})
   try {
     st = await fs.stat(target);
   } catch (e) {
-    if (e.code === 'ENOENT') throw new GaugeWriteError(`${path.basename(target)} is missing from the gauge drive.`);
+    if (e.code === 'ENOENT') throw new GaugeWriteError(`${path.basename(target)} is missing from the gauge drive.`, { nothingWritten: true });
     throw e;
   }
   if (st.size !== bytes.length) {
-    throw new GaugeWriteError(`${path.basename(target)} on the gauge is ${st.size.toLocaleString()} bytes, not the expected ${bytes.length.toLocaleString()}. Nothing was written.`);
+    throw new GaugeWriteError(`${path.basename(target)} on the gauge is ${st.size.toLocaleString()} bytes, not the expected ${bytes.length.toLocaleString()}. Nothing was written.`, { nothingWritten: true });
   }
   const fh = await fs.open(target, 'r+'); // r+ never truncates, so the file keeps its sectors
   try {

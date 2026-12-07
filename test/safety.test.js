@@ -64,6 +64,36 @@ test('gauge step and fault decoding', () => {
   assert.deepEqual(f.known.map((x) => x.bit), [1, 2]);
   assert.equal(f.unknown, 0);
   assert.equal(M.faults('80').unknown, 0);
+});
+
+test('writing over the gauge file keeps bytes the app does not model', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = path.join(__dirname, 'fixtures');
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.bin'))) {
+    const orig = fs.readFileSync(path.join(dir, f));
+    const cfg = S.decode(orig);
+    const out = S.encode(cfg, orig);
+    assert.deepEqual(S.decode(out), cfg, f);
+    // block 6 +0x1c (0x6EC) is not modelled; the original tool's value must survive
+    assert.equal(out[0x6ec], orig[0x6ec], f);
+    // an unknown byte set on the gauge survives an edit
+    const odd = Buffer.from(orig); odd[0x48f] = 0x5a;
+    const edited = S.encode({ ...cfg, global: { ...cfg.global, sessionLabels: ['A', 'B', '', '', '', '', '', ''] } }, odd);
+    assert.equal(edited[0x48f], 0x5a, f);
+    assert.deepEqual(S.decode(edited).global.sessionLabels, ['A', 'B', '', '', '', '', '', ''], `${f}: old label characters leaked`);
+  }
+});
+
+test("Fastmate's NoSetup.bin decodes as locked and the lock round-trips byte for byte", () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const base = S.encode(S.defaultConfig());
+  assert.equal(S.decode(base).global.setupLocked, false);
+  const locked = S.encode({ ...S.defaultConfig(), global: { ...S.defaultConfig().global, setupLocked: true } });
+  const diff = [...locked].map((b, i) => (b !== base[i] ? i : -1)).filter((i) => i >= 0);
+  assert.deepEqual(diff, [0x48e]); // exactly the one byte NoSetup.bin sets
+  assert.equal(S.decode(locked).global.setupLocked, true);
+  const ns = path.join(__dirname, '..', '..', 're', 'vendor', 'nosetup', 'NoSetup.bin');
+  if (fs.existsSync(ns)) assert.equal(S.decode(fs.readFileSync(ns)).global.setupLocked, true);
   assert.equal(M.faults('FF').known.length, 8);
   assert.equal(M.step('LAST 12').name, 'Checking firmware');
 });

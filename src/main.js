@@ -179,10 +179,14 @@ async function writeVerified(target, bytes) {
  * given) is written back the same way.
  */
 async function writeGaugeFile(root, target, bytes, { restore, compareFrom } = {}) {
+  let wrote = false;
   try {
     await writeInPlace(target, bytes, { compareFrom });
+    wrote = true;
   } catch (e) {
     const msg = e instanceof GaugeWriteError ? e.message : friendly(e, 'Writing to the gauge');
+    if (e instanceof GaugeWriteError && e.nothingWritten) { wrote = false; throw new UserError(msg); }
+    wrote = true; // part of it may have gone in
     if (restore) {
       try {
         await writeInPlace(target, restore, { compareFrom });
@@ -195,9 +199,17 @@ async function writeGaugeFile(root, target, bytes, { restore, compareFrom } = {}
     throw new UserError(msg);
   } finally {
     // the directory changed, which makes the gauge reload its clock from ReadMe.txt's time
-    await stampReadme(root).catch((e) => log('warn', 'could not restamp ReadMe.txt', e));
+    if (wrote) {
+      clockWarning = null;
+      await stampReadme(root).catch((e) => {
+        log('warn', 'could not restamp ReadMe.txt', e);
+        clockWarning = 'The gauge clock could not be kept up to date and may go back to an older time when you unplug. Use Set gauge clock.';
+      });
+    }
   }
+  return { clockWarning };
 }
+let clockWarning = null;
 
 // ---------- gauge drive detection ----------
 // The gauge enumerates as a USB mass-storage drive holding Setup.bin / App.bin /
@@ -224,10 +236,17 @@ async function removableDrives() {
   const stale = !driveCache.removable.length && Date.now() - driveCache.at > 15000;
   if (letters !== driveCache.letters || stale) {
     // DriveType 2 = removable (language-independent, unlike fsutil's text)
-    const json = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" | Select-Object -ExpandProperty DeviceID | ConvertTo-Json -Compress'], 15000);
     let ids;
-    try { ids = [].concat(JSON.parse(json.trim() || '[]')); } catch { return []; } // unreadable: try again next poll
+    try {
+      const json = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        'Get-CimInstance Win32_LogicalDisk -Filter "DriveType=2" | Select-Object -ExpandProperty DeviceID | ConvertTo-Json -Compress'], 15000);
+      ids = [].concat(JSON.parse(json.trim() || '[]'));
+    } catch (e) {
+      // failed or unreadable: back off 15 s rather than starting PowerShell on every 3 s poll
+      log('warn', 'drive type lookup failed', e.message);
+      driveCache = { letters, removable: [], at: Date.now() };
+      return [];
+    }
     driveCache = { letters, removable: ids.filter((d) => typeof d === 'string' && /^[A-Z]:$/i.test(d)).map((d) => `${d.toUpperCase()}\\`), at: Date.now() };
   }
   return driveCache.removable;
@@ -274,15 +293,19 @@ async function probeDrive(root) {
 }
 
 let scanning = null;
+let lastFound = null;
 /** {root, files, others: [roots of any other gauge-like drives]} or null. */
 function findGauge() {
+  // While a gauge write runs, don't touch the drive: extra reads slow the bootloader down, and
+  // one slow answer would mark the drive stalled and report the gauge as gone mid-write.
+  if (writesInFlight > 0 && lastFound) return Promise.resolve(lastFound);
   // coalesce overlapping polls so a slow drive can't pile up scans
   if (!scanning) {
     scanning = (async () => {
       const roots = await removableDrives();
       const hits = (await Promise.all(roots.map((r) => probeDrive(r).catch(() => null)))).filter(Boolean);
-      if (!hits.length) return null;
-      return { ...hits[0], others: hits.slice(1).map((h) => h.root) };
+      lastFound = hits.length ? { ...hits[0], others: hits.slice(1).map((h) => h.root) } : null;
+      return lastFound;
     })().finally(() => { scanning = null; });
   }
   return scanning;
@@ -301,21 +324,31 @@ async function requireGauge(expectedRoot) {
 
 /** Keep a copy of a gauge file on this PC before it is overwritten. */
 async function backupFromGauge(file, label) {
+  let buf;
   try {
-    const buf = await fs.readFile(file);
-    const dir = path.join(app.getPath('userData'), 'backups');
-    await fs.mkdir(dir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const dest = path.join(dir, `${label}-${stamp}${path.extname(file)}`);
-    await fs.writeFile(dest, buf);
-    // keep the 30 most recent backups of this kind
-    const old = (await fs.readdir(dir)).filter((f) => f.startsWith(`${label}-`)).sort().reverse().slice(30);
-    await Promise.all(old.map((f) => fs.unlink(path.join(dir, f)).catch(() => {})));
-    return dest;
+    buf = await fs.readFile(file);
   } catch (e) {
     if (e.code === 'ENOENT') return null; // nothing to back up
     throw e;
   }
+  return saveBackup(buf, label, path.extname(file));
+}
+
+const backupDir = () => path.join(app.getPath('userData'), 'backups');
+
+/** Save `buf` in the backups folder as `<label>-<time><ext>`, keeping the 30 newest per label. */
+async function saveBackup(buf, label, ext) {
+  const dir = backupDir();
+  await fs.mkdir(dir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let dest = path.join(dir, `${label}-${stamp}${ext}`);
+  for (let n = 2; await fs.stat(dest).then(() => true, () => false); n++) dest = path.join(dir, `${label}-${stamp}-${n}${ext}`);
+  await fs.writeFile(dest, buf);
+  // only this label's own files (App- must not count App-incomplete-…); names sort by time
+  const mine = new RegExp(`^${label}-[0-9]{4}-`);
+  const old = (await fs.readdir(dir)).filter((f) => mine.test(f)).sort().reverse().slice(30);
+  await Promise.all(old.map((f) => fs.unlink(path.join(dir, f)).catch(() => {})));
+  return dest;
 }
 
 /** Track writes in progress so the window can't be closed half way through one. */
@@ -329,10 +362,13 @@ async function tracked(fn) {
 
 const isRoot = (r) => r === undefined || (typeof r === 'string' && /^[A-Z]:\\$/.test(r));
 function checkRoot(r) { if (!isRoot(r)) throw new UserError('Invalid drive.'); return r; }
+/** Writes must name the drive the user saw, so a write can never go to some other gauge. */
+function checkWriteRoot(r) { if (r === undefined) throw new UserError('No gauge drive given.'); return checkRoot(r); }
 
 handle('gauge:find', 'Looking for the gauge', () => findGauge());
 
 handle('gauge:readSetup', 'Reading the gauge', async (_e, root) => {
+  if (writesInFlight > 0) throw new UserError('Wait for the current gauge operation to finish.');
   const g = await requireGauge(checkRoot(root));
   const buf = await fs.readFile(path.join(g.root, 'Setup.bin'));
   const check = SetupBin.inspect(buf);
@@ -343,20 +379,22 @@ handle('gauge:readSetup', 'Reading the gauge', async (_e, root) => {
 });
 
 handle('gauge:writeSetup', 'Writing to the gauge', (_e, cfg, root) => tracked(async () => {
-  const g = await requireGauge(checkRoot(root));
-  const bytes = SetupBin.encode(cfg);
+  const g = await requireGauge(checkWriteRoot(root));
   const target = path.join(g.root, 'Setup.bin');
   const backup = await backupFromGauge(target, 'Setup');
   const previous = backup ? await fs.readFile(backup) : null;
-  await writeGaugeFile(g.root, target, bytes, { restore: previous && previous.length === bytes.length ? previous : null });
+  // change only the settings this app knows on top of the gauge's current file, so bytes the
+  // gauge uses that we don't model yet are kept
+  const bytes = SetupBin.encode(cfg, previous && SetupBin.inspect(previous).ok ? previous : null);
+  const w = await writeGaugeFile(g.root, target, bytes, { restore: previous && previous.length === bytes.length ? previous : null });
   log('info', 'setup written to', g.root, 'backup', backup || '(none)');
-  return { root: g.root, bytes: bytes.length, backup };
+  return { root: g.root, bytes: bytes.length, backup, warning: w.clockWarning };
 }));
 
 // The gauge ReadMe: "Setting Time and Date: On a PC save this file". The gauge takes its
 // clock from ReadMe.txt's saved time, so we only stamp that time; the contents aren't touched.
 handle('gauge:setClock', 'Setting the gauge clock', (_e, root) => tracked(async () => {
-  const g = await requireGauge(checkRoot(root));
+  const g = await requireGauge(checkWriteRoot(root));
   const p = path.join(g.root, 'ReadMe.txt');
   try {
     await fs.stat(p);
@@ -396,6 +434,13 @@ handle('file:saveSetup', 'Saving the setup file', async (_e, cfg) => {
     filters: [{ name: 'RaceSense setup', extensions: ['bin'] }],
   });
   if (r.canceled || !r.filePath) return null;
+  // The gauge drive drops renamed files and resets its clock on directory changes, so it must be
+  // written in place: send the user to Write to gauge instead.
+  const g = await findGauge().catch(() => null);
+  const roots = g ? [g.root, ...g.others] : [];
+  if (roots.some((root) => path.resolve(r.filePath).toUpperCase().startsWith(root.toUpperCase()))) {
+    throw new UserError('That is the gauge\'s own drive. Use "Write to gauge" to put a setup on the gauge; Save is for copies on this PC.');
+  }
   // write next to the target and rename, so an existing file is never left half written
   const tmp = `${r.filePath}.${process.pid}.tmp`;
   try {
@@ -433,7 +478,9 @@ handle('firmware:pick', 'Opening the firmware package', async () => {
   const st = await fs.stat(file);
   let info = { ok: false, problem: `Size ${st.size.toLocaleString()} bytes is far too big for a gauge package.` };
   if (st.size <= FW_MAX) info = Firmware.inspectPackage(await fs.readFile(file));
-  const m = path.basename(file).match(/(?:^|[^\d])(\d)(\d\d)(?:[^\d]*)\.bin$/i);
+  // firmware_144.bin, rebooter144.bin, firmware_v1.45.bin, firmware_144 (1).bin
+  const m = path.basename(file).match(/(?:^|[^\d.])v?(\d)\.?(\d\d)(?![\d.]*\d)/i);
+  if (writesInFlight > 0) throw new UserError('Wait for the current gauge operation to finish before choosing another file.');
   pickedFirmware = info.ok ? file : null;
   return {
     path: file, size: st.size, looksValid: info.ok, problem: info.problem || null,
@@ -442,27 +489,103 @@ handle('firmware:pick', 'Opening the firmware package', async () => {
 });
 
 handle('firmware:install', 'Installing firmware', (_e, root) => tracked(async () => {
-  if (!pickedFirmware) throw new UserError('No firmware package selected.');
-  const g = await requireGauge(checkRoot(root));
-  const buf = await fs.readFile(pickedFirmware);
+  const pkgPath = pickedFirmware; // fixed for this install even if another file is picked meanwhile
+  if (!pkgPath) throw new UserError('No firmware package selected.');
+  const g = await requireGauge(checkWriteRoot(root));
+  const buf = await fs.readFile(pkgPath);
   const info = Firmware.inspectPackage(buf);
   if (!info.ok) throw new UserError(`This doesn't look like a RaceSense firmware package. ${info.problem}`);
   const image = Firmware.buildAppImage(buf);
   const check = Firmware.bootCheck(image);
   if (!check.boots) throw new UserError(`The App.bin image failed its own check (${check.reason}). Nothing was written.`);
   const target = path.join(g.root, 'App.bin');
-  // Kept for reference only: reading App.bin back gives the gauge's info block in place of the
-  // header, so this copy can't be written back as it is.
-  const backup = await backupFromGauge(target, 'App');
+  // Reading App.bin gives the gauge's info block in place of the header; Restore recomputes it.
+  const backup = await backupAppBin(target);
+  const w = await writeFirmwareImage(g.root, target, image, 'install the package again');
+  log('info', 'firmware written', path.basename(pkgPath), info.kind, `${check.words} words`, 'backup', backup || '(none)');
+  // keep the exact image written: unlike a copy read off the gauge, its header proves it is complete
+  if (info.kind === 'firmware') await saveBackup(image, 'Installed', '.bin').catch((e) => log('warn', 'could not keep installed image', e));
+  return { root: g.root, bytes: image.length, kind: info.kind, warning: w.clockWarning };
+}));
+
+// Restore: write back a saved App.bin (a pre-install backup, or an image this app installed).
+let pickedRestore = null;
+
+// A firmware write that didn't finish leaves App.bin part new, part old. Restore recomputes the
+// header, so a copy of that would pass the gauge's check and run broken code. The marker is set
+// before every firmware write and cleared only once it has finished, and any App.bin copied off
+// the gauge while it is set is named App-incomplete-… and refused by Restore.
+const fwMarker = () => path.join(backupDir(), 'firmware-write-unfinished');
+async function setFwMarker(on) {
+  if (on) { await fs.mkdir(backupDir(), { recursive: true }); await fs.writeFile(fwMarker(), new Date().toISOString()); }
+  else await fs.unlink(fwMarker()).catch(() => {});
+}
+async function backupAppBin(target) {
+  const unfinished = await fs.stat(fwMarker()).then(() => true, () => false);
+  return backupFromGauge(target, unfinished ? 'App-incomplete' : 'App');
+}
+async function writeFirmwareImage(root, target, image, again) {
+  // refuse before touching anything (and before setting the marker) if App.bin isn't what we expect
+  const st = await fs.stat(target).catch(() => null);
+  if (!st) throw new UserError('App.bin is missing from the gauge drive. Nothing was written.');
+  if (st.size !== image.length) throw new UserError(`App.bin on the gauge is ${st.size.toLocaleString()} bytes, not ${image.length.toLocaleString()}. Nothing was written.`);
+  await setFwMarker(true);
+  let r;
   try {
     // no `restore`: if this stops part way the CRC won't match, and the gauge stays in its USB
     // update mode until a complete image is written
-    await writeGaugeFile(g.root, target, image, { compareFrom: Firmware.APP_CODE });
+    r = await writeGaugeFile(root, target, image, { compareFrom: Firmware.APP_CODE });
   } catch (e) {
-    throw new UserError(`${e.message} The gauge will stay in USB update mode; install the package again.`);
+    throw new UserError(`${e.message} The gauge will stay in USB update mode; ${again}.`);
   }
-  log('info', 'firmware written', path.basename(pickedFirmware), info.kind, `${check.words} words`, 'backup', backup || '(none)');
-  return { root: g.root, bytes: image.length, kind: info.kind };
+  await setFwMarker(false);
+  return r;
+}
+
+handle('firmware:pickRestore', 'Opening the firmware backup', async () => {
+  const dir = backupDir();
+  await fs.mkdir(dir, { recursive: true });
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Restore previous firmware: choose a saved App.bin',
+    defaultPath: dir,
+    filters: [{ name: 'Firmware backup', extensions: ['bin'] }],
+    properties: ['openFile'],
+  });
+  if (r.canceled || !r.filePaths[0]) return null;
+  const file = r.filePaths[0];
+  const st = await fs.stat(file);
+  const info = st.size === Firmware.APP_SIZE ? Firmware.imageFromBackup(await fs.readFile(file))
+    : { ok: false, problem: `It is ${st.size.toLocaleString()} bytes; a firmware backup is exactly ${Firmware.APP_SIZE.toLocaleString()}. To install a Fastmate package, use "Choose package" instead.` };
+  if (info.ok && /^App-incomplete-/i.test(path.basename(file))) {
+    info.ok = false;
+    info.problem = 'This copy was saved after a firmware write that did not finish, so it is part old, part new firmware. Pick an older backup or install a Fastmate package.';
+  }
+  if (info.ok && info.kind === 'rebooter') {
+    info.ok = false;
+    info.problem = 'This backup is the Rebooter, not firmware (it was saved between the two update steps). Pick an older backup.';
+  }
+  if (writesInFlight > 0) throw new UserError('Wait for the current gauge operation to finish before choosing another file.');
+  pickedRestore = info.ok ? file : null;
+  return {
+    path: file, ok: info.ok, problem: info.problem || null, verified: !!info.verified,
+    codeBytes: info.codeBytes || 0, saved: st.mtime.toISOString(),
+  };
+});
+
+handle('firmware:restore', 'Restoring firmware', (_e, root) => tracked(async () => {
+  const src = pickedRestore;
+  if (!src) throw new UserError('No firmware backup selected.');
+  if (/^App-incomplete-/i.test(path.basename(src))) throw new UserError('This copy was saved after a firmware write that did not finish. Pick an older backup.');
+  const g = await requireGauge(checkWriteRoot(root));
+  const info = Firmware.imageFromBackup(await fs.readFile(src));
+  if (!info.ok || info.kind !== 'firmware') throw new UserError(`This backup can't be restored. ${info.problem || ''}`.trim());
+  const check = Firmware.bootCheck(info.image);
+  if (!check.boots) throw new UserError(`The rebuilt App.bin failed its own check (${check.reason}). Nothing was written.`);
+  const target = path.join(g.root, 'App.bin');
+  const backup = await backupAppBin(target);
+  const w = await writeFirmwareImage(g.root, target, info.image, 'restore again or install a package');
+  log('info', 'firmware restored from', path.basename(src), `${check.words} words`, info.verified ? 'verified' : 'unverified', 'backup', backup || '(none)');
+  return { root: g.root, verified: info.verified, warning: w.clockWarning };
 }));
 
 // ---------- app info / support ----------
