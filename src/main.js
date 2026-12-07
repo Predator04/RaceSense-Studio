@@ -232,6 +232,11 @@ let driveCache = { letters: '', removable: [], at: 0 };
  */
 async function removableDrives() {
   if (process.platform !== 'win32') return [];
+  // Testing without a gauge, from source only (never in the installed app): treat these drive
+  // letters as removable, e.g. a folder of copied gauge files given a letter with `subst`.
+  if (!app.isPackaged && process.env.RACESENSE_TEST_DRIVES) {
+    return process.env.RACESENSE_TEST_DRIVES.split(/[,;\s]+/).filter((d) => /^[A-Z]:$/i.test(d)).map((d) => `${d.toUpperCase()}\\`);
+  }
   const out = await run('fsutil', ['fsinfo', 'drives'], 3000);
   const letters = (out.match(/[A-Z]:\\/gi) || []).map((s) => s.toUpperCase()).sort().join(',');
   const stale = !driveCache.removable.length && Date.now() - driveCache.at > 15000;

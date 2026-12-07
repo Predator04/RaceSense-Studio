@@ -10,7 +10,7 @@ scans). Both write the same shape, so other tools only need to read one format.
   "exportedAt": "2026-12-07T18:20:00.000Z",
   "exportedBy": "RaceSense Studio 0.2.5",
   "source": "gauge-csv",
-  "units": { "pressure": "psi", "temperature": "C", "ambientPressure": "gauge" },
+  "units": { "pressure": "psi", "temperature": "C", "ambientPressure": "mbar" },
   "readings": [
     {
       "time": "2026-12-07T14:03:22",
@@ -37,10 +37,10 @@ scans). Both write the same shape, so other tools only need to read one format.
 ## Rules
 
 - **Units are fixed**: pressures in psi, temperatures in °C, whatever units the app displays.
-  `ambientPressure` is the number the gauge stores; its unit isn't confirmed yet.
+  `ambientPressure` is atmospheric pressure in millibar (from the gauge ReadMe).
 - `time` is the gauge's local clock time, `YYYY-MM-DDTHH:MM:SS`, **no time zone** (the gauge
   has none). `exportedAt` is UTC.
-- Any number the gauge didn't record (or that couldn't be read) is `null`.
+- Any number the gauge didn't record (or that couldn't be read) is `null`. Readings taken without the temperature probe (all twelve temperatures 0) have `null` temperatures.
 - `hotCold`: `"none"`, `"cold"`, `"hot"` or `"unknown"`. `tyreType`: `"tyre"`, `"liner"` or
   `"unknown"`. `null` when the source has no value.
 - `flags` is the gauge's raw `Offset` column (record byte 49; bit 0 = packed pressure format).

@@ -71,3 +71,23 @@ test('encode writes all four unit groups consistently and is 2048 bytes', () => 
 function stripFloats(c) {
   return JSON.parse(JSON.stringify(c, (k, v) => (typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : v)));
 }
+
+test('vehicle types map to gauge modes and round-trip through Setup.bin', () => {
+  const S = require('../src/shared/setupbin.js');
+  const mk = (vehicle, t) => S.normalize({ presets: [{ vehicle, gaugeMode: 'fourTyres', targetsPsi: t }] });
+  // motorcycle: 2-tyre mode, front in RF, rear in RR, unused slots mirror them
+  const moto = mk('motorcycle', { RF: 32, RR: 36, LF: 10, LR: 10 });
+  assert.equal(moto.presets[0].gaugeMode, 'twoTyres');
+  assert.deepEqual(moto.presets[0].targetsPsi, { RR: 36, RF: 32, LF: 32, LR: 36 });
+  assert.equal(S.decode(S.encode(moto)).presets[0].vehicle, 'motorcycle');
+  // drag: left rear measured at F. (RF), right rear at R. (RR)
+  const drag = mk('drag', { RF: 12, RR: 13, LF: 30, LR: 30 });
+  assert.equal(drag.presets[0].gaugeMode, 'twoTyres');
+  assert.deepEqual(drag.presets[0].targetsPsi, { RR: 13, RF: 12, LF: 12, LR: 12 });
+  assert.equal(S.decode(S.encode(drag)).presets[0].vehicle, 'drag');
+  // car stays 4-tyre; a car can't be in 2-tyre mode
+  assert.equal(mk('car', {}).presets[0].gaugeMode, 'fourTyres');
+  assert.equal(S.normalize({ presets: [{ vehicle: 'car', gaugeMode: 'twoTyres' }] }).presets[0].vehicle, 'motorcycle');
+  // old saves without a vehicle get one from the mode
+  assert.equal(S.normalize({ presets: [{ gaugeMode: 'gauge' }] }).presets[0].vehicle, 'car');
+});

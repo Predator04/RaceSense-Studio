@@ -21,6 +21,26 @@
   const DATE_FMT = ['dmy', 'mdy', 'ymd'];
   const TYRE_SLOT = ['RR', 'RF', 'LF', 'LR'];
 
+  // Vehicle type is this app's idea, not a Setup.bin field. The firmware's 2-tyre mode labels the
+  // tyres "F." and "R." and uses the RF and RR targets for them (4-tyre mode: RF, RR, LR, LF).
+  //   car        - 4 tyres (or gauge-only mode)
+  //   motorcycle - 2-tyre mode: front = RF (LF mirrors it), rear = RR (LR mirrors it)
+  //   drag       - 2-tyre mode, rear tyres only: left rear is measured at "F." (RF; LF and LR
+  //                mirror it), right rear at "R." (RR)
+  const VEHICLES = ['car', 'motorcycle', 'drag'];
+  /** The unused slots follow the used ones, so a file read back shows which vehicle wrote it. */
+  function mirrorTargets(vehicle, t) {
+    if (vehicle === 'motorcycle') { t.LF = t.RF; t.LR = t.RR; }
+    if (vehicle === 'drag') { t.LF = t.RF; t.LR = t.RF; }
+    return t;
+  }
+  /** Best guess from a file: 2-tyre with the drag mirror pattern (and different rears) is drag. */
+  function guessVehicle(mode, t) {
+    if (mode !== 'twoTyres') return 'car';
+    const same = (a, b) => Math.abs(a - b) < 1e-4;
+    return same(t.LR, t.RF) && same(t.LF, t.RF) && !same(t.RF, t.RR) ? 'drag' : 'motorcycle';
+  }
+
   // psi per one unit
   const PSI_PER = { psi: 1, bar: 14.5037738, kPa: 0.145037738, kgf: 14.2233433 };
   // old-app validation ranges, expressed per unit
@@ -108,10 +128,12 @@
         targetsPsi[t] = toPsi(dv.getFloat32(g + 4 * i, true), units);
       });
       const flags = u32(o + 0x0c);
+      const gaugeMode = keyOf(MODES, u32(o + 0x04), 'gauge');
       cfg.presets.push({
+        vehicle: guessVehicle(gaugeMode, targetsPsi),
         units,
         carNumber: u8[o + 1],
-        gaugeMode: keyOf(MODES, u32(o + 0x04), 'gauge'),
+        gaugeMode,
         startTyre: u32(o + 0x08) & 3,
         direction: flags & 1 ? 'CCW' : 'CW',
         tempStart: flags & 2 ? 'out' : 'in',
@@ -152,7 +174,11 @@
       const p = presets[i] && typeof presets[i] === 'object' ? presets[i] : {};
       const dp = defaultPreset();
       const t = p.targetsPsi && typeof p.targetsPsi === 'object' ? p.targetsPsi : {};
-      const mode = Object.prototype.hasOwnProperty.call(MODES, p.gaugeMode) ? p.gaugeMode : dp.gaugeMode;
+      let mode = Object.prototype.hasOwnProperty.call(MODES, p.gaugeMode) ? p.gaugeMode : dp.gaugeMode;
+      // vehicle and gauge mode must agree: motorcycle and drag use 2-tyre mode, a car never does
+      let vehicle = oneOf(VEHICLES, p.vehicle, mode === 'twoTyres' ? 'motorcycle' : 'car');
+      if (vehicle === 'car' && mode === 'twoTyres') vehicle = 'motorcycle';
+      if (vehicle !== 'car') mode = 'twoTyres';
       const units = oneOf(UNITS, p.units, dp.units);
       // clamp in the preset's own unit, so e.g. 7.00 bar (101.5 psi) is kept rather than cut to 99.9 psi
       const R = RANGE[units];
@@ -161,6 +187,7 @@
         return toPsi(Math.min(Math.max(u, R.min), R.max), units);
       };
       out.presets.push({
+        vehicle,
         units,
         carNumber: Math.min(Math.max(Math.round(num(p.carNumber, 0)), 0), 255),
         gaugeMode: mode,
@@ -169,7 +196,7 @@
         tempStart: p.tempStart === 'out' ? 'out' : 'in',
         displayResolution: p.displayResolution === 'high' ? 'high' : 'normal',
         display: p.display === 'offset' ? 'offset' : 'actual',
-        targetsPsi: Object.fromEntries(TYRE_SLOT.map((k) => [k, clampTarget(t[k], dp.targetsPsi[k])])),
+        targetsPsi: mirrorTargets(vehicle, Object.fromEntries(TYRE_SLOT.map((k) => [k, clampTarget(t[k], dp.targetsPsi[k])]))),
         ordering: oneOf(ORDERING, p.ordering, dp.ordering),
         trackTemp: oneOf(TRACK_TEMP, p.trackTemp, dp.trackTemp),
         tyreLabels: oneOf(TYRE_LABELS, p.tyreLabels, dp.tyreLabels),
@@ -183,7 +210,9 @@
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const warnings = [];
     if (u8.length !== SIZE) return { ok: false, warnings: [`File is ${u8.length} bytes; a RaceSense setup is always ${SIZE} bytes.`] };
-    if (u8.subarray(0, BASE).some((b) => b !== 0)) warnings.push('The first 1 KB should be empty in a RaceSense setup file.');
+    // Fastmate's tool saves zeros here; a file read off the gauge has blank flash (0xFF) in its first
+    // 512 bytes, because the bootloader never programs that sector. Anything else is unexpected.
+    if (u8.subarray(0, BASE).some((b) => b !== 0 && b !== 0xff)) warnings.push('The first 1 KB should be empty in a RaceSense setup file.');
     if (u8.subarray(BASE).every((b) => b === 0)) warnings.push('The file is empty (all zeros).');
     const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
     for (let p = 0; p < MAX_PRESETS; p++) {
@@ -249,7 +278,7 @@
 
   const api = {
     SIZE, MAX_PRESETS, UNITS, MODES, START_TYRE, ORDERING, TRACK_TEMP, TYRE_LABELS,
-    BRIGHTNESS, DATE_FMT, TYRE_SLOT, PSI_PER, RANGE,
+    BRIGHTNESS, DATE_FMT, TYRE_SLOT, PSI_PER, RANGE, VEHICLES, mirrorTargets,
     toPsi, fromPsi, defaultPreset, defaultConfig, normalize, inspect, decode, encode,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

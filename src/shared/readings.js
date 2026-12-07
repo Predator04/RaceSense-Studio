@@ -78,6 +78,9 @@ function parseGaugeCsv(text) {
           tempIn: num(get(`${w}In`)),
         };
       }
+      // without the temperature probe the gauge logs 000.0 for all twelve: no temperatures taken
+      const temps = Object.values(tyres).flatMap((t) => [t.tempOut, t.tempMid, t.tempIn]);
+      if (temps.every((v) => v === 0 || v === null)) for (const t of Object.values(tyres)) { t.tempOut = null; t.tempMid = null; t.tempIn = null; }
       const hot = int(get('Hot'));
       const liner = int(get('Liners'));
       readings.push({
@@ -117,7 +120,7 @@ function toExport(readings, { exportedBy, source, gauge } = {}) {
     exportedAt: new Date().toISOString(),
     exportedBy: exportedBy || 'RaceSense Studio',
     source: source || 'gauge-csv',
-    units: { pressure: 'psi', temperature: 'C', ambientPressure: 'gauge' },
+    units: { pressure: 'psi', temperature: 'C', ambientPressure: 'mbar' },
   };
   if (gauge) doc.gauge = gauge;
   doc.readings = readings;

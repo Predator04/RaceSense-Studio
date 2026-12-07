@@ -97,3 +97,12 @@ test("Fastmate's NoSetup.bin decodes as locked and the lock round-trips byte for
   assert.equal(M.faults('FF').known.length, 8);
   assert.equal(M.step('LAST 12').name, 'Checking firmware');
 });
+
+test('Setup.bin read off a gauge (blank first sector) gives no warning', () => {
+  const S = require('../src/shared/setupbin.js');
+  const b = Buffer.from(S.encode(S.normalize({})));
+  b.fill(0xff, 0, 512); // the bootloader never programs Setup.bin's first sector
+  assert.deepEqual(S.inspect(b).warnings, []);
+  b[600] = 7;
+  assert.equal(S.inspect(b).warnings.length, 1);
+});

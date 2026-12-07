@@ -67,7 +67,7 @@ test('JSON export has the shared shape', () => {
   assert.equal(doc.format, 'racesense-readings');
   assert.equal(doc.version, 1);
   assert.match(doc.exportedAt, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
-  assert.deepEqual(doc.units, { pressure: 'psi', temperature: 'C', ambientPressure: 'gauge' });
+  assert.deepEqual(doc.units, { pressure: 'psi', temperature: 'C', ambientPressure: 'mbar' });
   assert.equal(doc.source, 'gauge-csv');
   assert.deepEqual(Object.keys(doc.readings[0].tyres), ['RF', 'RR', 'LR', 'LF']);
 });
@@ -76,4 +76,16 @@ test('isoTime refuses impossible dates', () => {
   assert.equal(R.isoTime('23:59:59', '31/12/2099'), '2099-12-31T23:59:59');
   assert.equal(R.isoTime('24:00:00', '01/01/2026'), null);
   assert.equal(R.isoTime('12:00:00', '2026/01/01'), null);
+});
+
+test('real gauge number format; no probe means no temperatures', () => {
+  // as a real gauge writes it: zero-padded fields, 000.0 temps when no probe was used, padded session
+  const row = '15:40:16,07/12/2026,01.2,01.1,01.0,01.0,01.2,01.2,01.3,01.2,'
+    + '000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,000.0,20.9,0991,000,0,00.0,0,000,0,FP1 ';
+  const [r] = R.parseGaugeCsv(`${HEADER}\r\n${row}\r\n`).readings;
+  assert.equal(r.time, '2026-12-07T15:40:16');
+  assert.deepEqual(r.tyres.RF, { maxPressure: 1.2, endPressure: 1.1, tempOut: null, tempMid: null, tempIn: null });
+  assert.equal(r.ambientPressure, 991);
+  assert.equal(r.car, 0);
+  assert.equal(r.session, 'FP1');
 });

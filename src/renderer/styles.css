@@ -173,6 +173,17 @@ input[type=range].temp { --fill: var(--temp); }
 .car .wheel.start::after { content: "1"; position: absolute; top: -18px; left: 7px; font-size: 11px; font-weight: 800; color: var(--accent); }
 .w-lf { left: -14px; top: 38px; } .w-rf { right: -14px; top: 38px; }
 .w-lr { left: -14px; bottom: 30px; } .w-rr { right: -14px; bottom: 30px; }
+/* drag racing: fronts shown but not measured; rears are L and R */
+.car .wheel.off { opacity: .25; border-style: dashed; }
+.veh-drag .w-xlf { left: -14px; top: 38px; } .veh-drag .w-xrf { right: -14px; top: 38px; }
+.veh-drag .w-l { left: -14px; bottom: 30px; width: 34px; } .veh-drag .w-r { right: -14px; bottom: 30px; width: 34px; }
+/* motorcycle: narrow body, front and rear wheel on the centre line */
+.car.veh-motorcycle { width: 64px; justify-self: center; border-radius: 32px; }
+.veh-motorcycle .wheel { width: 22px; height: 64px; left: 19px; }
+.veh-motorcycle .w-f { top: 30px; } .veh-motorcycle .w-r { bottom: 16px; }
+.veh-motorcycle::before { top: 10px; letter-spacing: .1em; }
+.veh-motorcycle .wheel.start::after { left: 28px; top: 24px; }
+.tyre-note { display: block; color: var(--muted); font-size: 11.5px; margin-top: 4px; }
 .car .dir { position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent); font-size: 40px; opacity: .8; }
 .link-row { display: flex; justify-content: space-between; align-items: center; margin-top: 14px; padding-top: 12px; border-top: 1px solid #222934; }
 

@@ -197,58 +197,93 @@
     const sliders = {};
     const wheels = {};
 
-    // Linking only applies while all four targets are equal, so reading a gauge with
+    // Each slider sets one or more Setup.bin slots (see VEHICLES in setupbin.js): a car has four,
+    // a motorcycle front/rear, a drag car its two rear tyres (in the gauge's 2-tyre mode).
+    const veh = p.vehicle;
+    const TYRES = {
+      car: [['LF', 'Left front', ['LF']], ['LR', 'Left rear', ['LR']], ['RF', 'Right front', ['RF']], ['RR', 'Right rear', ['RR']]],
+      motorcycle: [['F', 'Front', ['RF', 'LF']], ['R', 'Rear', ['RR', 'LR']]],
+      drag: [['L', 'Left rear', ['RF', 'LF', 'LR'], 'Gauge shows it as F.'], ['R', 'Right rear', ['RR'], 'Gauge shows it as R.']],
+    }[veh];
+    const keys = TYRES.map((t) => t[0]);
+    const slotsOf = Object.fromEntries(TYRES.map((t) => [t[0], t[2]]));
+    const valueOf = (k) => p.targetsPsi[slotsOf[k][0]];
+    const many = keys.length === 4 ? 'all four tyres' : 'both tyres';
+
+    // Linking only applies while all targets are equal, so reading a gauge with
     // different targets never flattens them by accident.
-    const TY = ['RF', 'RR', 'LF', 'LR'];
-    const allEqual = () => TY.every((k) => Math.abs(p.targetsPsi[k] - p.targetsPsi.RF) < 1e-6);
+    const allEqual = () => keys.every((k) => Math.abs(valueOf(k) - valueOf(keys[0])) < 1e-6);
     let linked = linkTyres && allEqual();
     const setTyre = (t, v) => {
       const psi = S.toPsi(v, u);
-      const targets = linked ? TY : [t];
+      const targets = linked ? keys : [t];
       for (const k of targets) {
-        p.targetsPsi[k] = psi;
+        for (const slot of slotsOf[k]) p.targetsPsi[slot] = psi;
         if (k !== t) sliders[k].setValue(v);
       }
       Object.values(wheels).forEach((w) => w.classList.remove('hl'));
-      targets.forEach((k) => wheels[k].classList.add('hl'));
+      targets.forEach((k) => wheels[k] && wheels[k].classList.add('hl'));
     };
-    const tyreSlider = (t, label) => {
+    const tyreSlider = ([t, label, , note]) => {
       sliders[t] = slider({
         name: label, min: R.min, max: R.max, step: R.step, unit: UNIT_LABEL[u],
-        value: +S.fromPsi(p.targetsPsi[t], u).toFixed(decimals(R.step)),
+        value: +S.fromPsi(valueOf(t), u).toFixed(decimals(R.step)),
         cls: 'press', onInput: (v) => setTyre(t, v), onCommit: () => changed(),
       });
-      return sliders[t];
+      return note ? h('div', {}, sliders[t], h('small', { class: 'tyre-note' }, note)) : sliders[t];
     };
 
-    const car = h('div', { class: 'car' });
-    for (const t of ['LF', 'RF', 'LR', 'RR']) {
-      wheels[t] = h('div', { class: `wheel w-${t.toLowerCase()}` + (S.START_TYRE[p.startTyre] === t && p.gaugeMode !== 'twoTyres' ? ' start' : '') });
-      car.append(wheels[t]);
+    // the picture: start tyre marked "1" (in 2-tyre mode the gauge starts at F. or R.)
+    const two = p.gaugeMode === 'twoTyres';
+    const startKey = two ? keys[p.startTyre] : S.START_TYRE[p.startTyre];
+    const pic = h('div', { class: `car veh-${veh}` });
+    const wheelKeys = veh === 'car' ? ['LF', 'RF', 'LR', 'RR'] : veh === 'motorcycle' ? ['F', 'R'] : ['xLF', 'xRF', 'L', 'R'];
+    for (const t of wheelKeys) {
+      const w = h('div', { class: `wheel w-${t.toLowerCase()}${t === startKey ? ' start' : ''}${t.startsWith('x') ? ' off' : ''}` });
+      if (!t.startsWith('x')) wheels[t] = w;
+      pic.append(w);
     }
-    car.append(h('div', { class: 'dir' }, p.direction === 'CW' ? '↻' : '↺'));
+    if (veh === 'car') pic.append(h('div', { class: 'dir' }, p.direction === 'CW' ? '↻' : '↺'));
 
     const link = h('label', { class: 'switch' }, h('input', { type: 'checkbox', checked: linked,
       onchange: async (e) => {
         const box = e.target;
         if (box.checked && !allEqual()) {
-          const v = S.fromPsi(p.targetsPsi.RF, u).toFixed(decimals(R.step));
-          const ok = await confirmBox('Use one target for all tyres?', `The four targets are different. Turning this on sets all four to the right-front value (${v} ${UNIT_LABEL[u]}).`, 'Set all four');
+          const first = TYRES[0];
+          const v = S.fromPsi(valueOf(first[0]), u).toFixed(decimals(R.step));
+          const ok = await confirmBox('Use one target for all tyres?', `The targets are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
           if (!ok) { box.checked = false; return; }
-          TY.forEach((k) => { p.targetsPsi[k] = p.targetsPsi.RF; sliders[k].setValue(+v); });
+          keys.forEach((k) => { for (const slot of slotsOf[k]) p.targetsPsi[slot] = valueOf(first[0]); sliders[k].setValue(+v); });
           changed();
         }
         linked = box.checked; linkTyres = box.checked; persist();
-      } }), h('span', { class: 'track' }), 'Same target for all four tyres');
+      } }), h('span', { class: 'track' }), `Same target for ${many}`);
+
+    const pickVehicle = (v) => {
+      if (v === p.vehicle) return;
+      p.vehicle = v;
+      if (v === 'car') { if (p.gaugeMode === 'twoTyres') p.gaugeMode = 'fourTyres'; } else { p.gaugeMode = 'twoTyres'; p.startTyre = Math.min(p.startTyre, 1); }
+      S.mirrorTargets(v, p.targetsPsi);
+      changed(true);
+      if (v !== 'car') toast(v === 'drag'
+        ? 'Drag racing uses the gauge\'s 2-tyre mode: measure the left rear when it shows F. and the right rear at R.'
+        : 'Motorcycle uses the gauge\'s 2-tyre mode: F. is the front tyre, R. the rear.');
+    };
+
+    const colL = keys.length === 4 ? [tyreSlider(TYRES[0]), tyreSlider(TYRES[1])] : [tyreSlider(TYRES[0])];
+    const colR = keys.length === 4 ? [tyreSlider(TYRES[2]), tyreSlider(TYRES[3])] : [tyreSlider(TYRES[1])];
 
     return [
       title('Pressure', 'preset'),
       h('div', { class: 'grid' },
+        card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tyre mode; a car uses 4 tyres.',
+          row('Vehicle', veh === 'drag' ? 'Rear tyres only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tyres',
+            seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
         card('press wide', 'Target pressures', 'The pressure each tyre should be set to. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your targets.',
           h('div', { class: 'tyres' },
-            h('div', { class: 'tyre-col' }, tyreSlider('LF', 'Left front'), tyreSlider('LR', 'Left rear')),
-            car,
-            h('div', { class: 'tyre-col' }, tyreSlider('RF', 'Right front'), tyreSlider('RR', 'Right rear'))),
+            h('div', { class: 'tyre-col' }, ...colL),
+            pic,
+            h('div', { class: 'tyre-col' }, ...colR)),
           h('div', { class: 'link-row' }, link, h('span', { class: 'range' }, `Allowed ${R.min}–${R.max} ${UNIT_LABEL[u]}`))),
         card('press', 'Units', 'Pressure units shown on the gauge for this preset.',
           row('Pressure units', null, seg([['psi', 'psi'], ['bar', 'bar'], ['kPa', 'kPa'], ['kgf', 'kg/cm²']], u, (v) => {
@@ -256,7 +291,7 @@
             const before = JSON.stringify(p.targetsPsi);
             p.units = v;
             const R2 = S.RANGE[v];
-            for (const k of TY) {
+            for (const k of S.TYRE_SLOT) {
               const x = S.fromPsi(p.targetsPsi[k], v);
               if (x > R2.max || x < R2.min) p.targetsPsi[k] = S.toPsi(Math.min(Math.max(x, R2.min), R2.max), v);
             }
@@ -289,7 +324,8 @@
   function sectionGauge() {
     const p = preset();
     const two = p.gaugeMode === 'twoTyres';
-    const startOpts = two ? [[0, 'Front'], [1, 'Rear']] : [[0, 'RF'], [1, 'RR'], [2, 'LR'], [3, 'LF']];
+    const startOpts = !two ? [[0, 'RF'], [1, 'RR'], [2, 'LR'], [3, 'LF']]
+      : p.vehicle === 'drag' ? [[0, 'Left rear (F.)'], [1, 'Right rear (R.)']] : [[0, 'Front'], [1, 'Rear']];
     // a file may hold a 2-tyre start value we haven't mapped; show it rather than nothing
     if (two && p.startTyre > 1) startOpts.push([p.startTyre, `Other (${p.startTyre})`]);
     return [
@@ -300,7 +336,11 @@
             onInput: (v) => { p.carNumber = Math.round(v); }, onCommit: () => { changed(); renderPresets(); refreshTitle(); } })),
         card('disp', 'Mode', 'How many tyres the gauge walks through.',
           row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tyres'], ['twoTyres', '2 tyres']], p.gaugeMode, (v) => {
-            p.gaugeMode = v; if (v === 'twoTyres') p.startTyre = Math.min(p.startTyre, 1); changed(true);
+            p.gaugeMode = v;
+            // keep the vehicle (Pressure page) in step with the mode
+            if (v === 'twoTyres') { p.startTyre = Math.min(p.startTyre, 1); if (p.vehicle === 'car') { p.vehicle = 'motorcycle'; S.mirrorTargets('motorcycle', p.targetsPsi); } }
+            else p.vehicle = 'car';
+            changed(true);
           }))),
         card('disp', 'Tyre sequence', 'Which tyre comes first and which way round the car you walk.',
           row('Start tyre', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
@@ -815,7 +855,14 @@
   }
 
   function loadConfig(c, from, warnings) {
+    const before = cfg;
     cfg = S.normalize(c);
+    // A drag preset with the same target on both rears looks exactly like a motorcycle in the
+    // file; keep calling it drag if that's what this preset was here.
+    cfg.presets.forEach((p, i) => {
+      const old = before.presets[i];
+      if (p.vehicle === 'motorcycle' && old && old.vehicle === 'drag' && Math.abs(p.targetsPsi.RF - p.targetsPsi.RR) < 1e-4) p.vehicle = 'drag';
+    });
     // preset names are only stored on this PC and are just labels for the tabs; keep them all
     // (including for presets that are hidden right now). Rename a tab if it no longer fits.
     active = 0;
