@@ -296,9 +296,9 @@
     return [
       title('Pressure', 'preset'),
       h('div', { class: 'grid' },
-        card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tire mode; a car uses 4 tires.',
+        card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tire mode; a race car uses 4 tires.',
           row('Vehicle', veh === 'drag' ? 'Rear tires only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tires',
-            seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
+            seg([['car', 'Race car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
         card('press wide', 'Pressure builds', 'The pressure build for each tire. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your values.',
           h('div', { class: 'tyres' },
             h('div', { class: 'tyre-col' }, ...colL),
@@ -763,10 +763,10 @@
         const r = gaugeLog.readings[selReading];
         cards.push(card('temp wide', `Reading · ${r.time.replace('T', ' ')}`, 'Average tread temperature on each tire, with the inside, middle and outside temperatures and the pressure beside it. Click a row in the table below to show another reading.',
           row('Show on', 'The log doesn\'t record the vehicle; 2-tire readings are F. and R.',
-            seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, (v) => { readVehicle = v; render(); })),
+            seg([['car', 'Race car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, (v) => { readVehicle = v; render(); })),
           readingPicture(r, veh)));
       }
-      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max). For each tire: inside, middle and outside tread temperature, and their average. – means not measured (no temperature probe).',
+      cards.push(card('disp wide', 'Readings', 'In the order the gauge stores them. Pressures are end (max). For each tire: inside, middle and outside tread temperature, and their average. – means not measured.',
         h('div', { class: 'table-scroll' }, h('table', { class: 'codes readings' }, thead,
           h('tbody', {}, rows.map((cells, i) => h('tr', { class: i === selReading ? 'sel' : '', title: 'Show this reading on the vehicle',
             onclick: () => { selReading = i; render(); } }, cells.map((c) => h('td', { class: c.cls || '' }, String(c.v))))))))));

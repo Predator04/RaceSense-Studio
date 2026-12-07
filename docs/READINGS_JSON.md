@@ -40,7 +40,7 @@ scans). Both write the same shape, so other tools only need to read one format.
   `ambientPressure` is atmospheric pressure in millibar (from the gauge ReadMe).
 - `time` is the gauge's local clock time, `YYYY-MM-DDTHH:MM:SS`, **no time zone** (the gauge
   has none). `exportedAt` is UTC.
-- Any number the gauge didn't record (or that couldn't be read) is `null`. Readings taken without the temperature probe (all twelve temperatures 0) have `null` temperatures.
+- Any number the gauge didn't record (or that couldn't be read) is `null`. The gauge logs `000.0` for a tread position it didn't measure (all twelve when the temperature probe wasn't used, or some when one was skipped); each of those is `null`, not 0 °C.
 - `hotCold`: `"none"`, `"cold"`, `"hot"` or `"unknown"`. `tyreType`: `"tyre"`, `"liner"` or
   `"unknown"`. `null` when the source has no value.
 - `tempAvg` is the average of the tyre's measured tread temperatures (inside, middle, outside), to 0.1 °C; `null` when none were measured.

@@ -89,3 +89,12 @@ test('real gauge number format; no probe means no temperatures', () => {
   assert.equal(r.car, 0);
   assert.equal(r.session, 'FP1');
 });
+
+test('a tread position logged as 000.0 is not measured and left out of the average', () => {
+  // LF out and mid skipped (000.0), LF in measured
+  const row = '10:00:00,01/02/2026,30.0,29.0,30.0,29.0,30.0,29.0,30.0,29.0,'
+    + '050.0,051.0,052.0,053.0,054.0,055.0,056.0,057.0,058.0,000.0,000.0,061.5,20.9,0991,000,0,00.0,0,000,0,FP1 ';
+  const [r] = R.parseGaugeCsv(`${HEADER}\r\n${row}\r\n`).readings;
+  assert.deepEqual(r.tyres.LF, { maxPressure: 30.0, endPressure: 29.0, tempOut: null, tempMid: null, tempIn: 61.5, tempAvg: 61.5 });
+  assert.equal(r.tyres.RF.tempAvg, 51.0);
+});

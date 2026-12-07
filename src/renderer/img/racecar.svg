@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 260" width="200" height="260">
+  <!-- Open-wheel race car seen from above, nose up. Wheels are drawn by the app on top. -->
+  <defs>
+    <linearGradient id="body" x1="0" x2="1">
+      <stop offset="0" stop-color="#1a212b"/><stop offset=".5" stop-color="#2b3542"/><stop offset="1" stop-color="#1a212b"/>
+    </linearGradient>
+  </defs>
+  <g stroke="#4a5361" stroke-width="3" stroke-linecap="round">
+    <!-- suspension arms -->
+    <line x1="32" y1="62" x2="88" y2="56"/><line x1="32" y1="80" x2="86" y2="92"/>
+    <line x1="168" y1="62" x2="112" y2="56"/><line x1="168" y1="80" x2="114" y2="92"/>
+    <line x1="36" y1="186" x2="62" y2="180"/><line x1="36" y1="206" x2="64" y2="212"/>
+    <line x1="164" y1="186" x2="138" y2="180"/><line x1="164" y1="206" x2="136" y2="212"/>
+  </g>
+  <!-- front wing -->
+  <rect x="18" y="10" width="164" height="16" rx="4" fill="#232c37" stroke="#4a5361" stroke-width="2"/>
+  <rect x="18" y="10" width="10" height="20" rx="2" fill="#ffcc00"/><rect x="172" y="10" width="10" height="20" rx="2" fill="#ffcc00"/>
+  <!-- nose, sidepods and engine cover -->
+  <path d="M92 22 Q100 14 108 22 L118 108 Q152 112 154 132 L152 196 Q148 210 128 214 L118 232 L82 232 L72 214 Q52 210 48 196 L46 132 Q48 112 82 108 Z"
+        fill="url(#body)" stroke="#4a5361" stroke-width="2"/>
+  <!-- stripe -->
+  <path d="M97 24 L103 24 L106 108 L94 108 Z" fill="#ffcc00" opacity=".85"/>
+  <!-- cockpit and helmet -->
+  <ellipse cx="100" cy="140" rx="17" ry="27" fill="#0a0d11" stroke="#4a5361" stroke-width="2"/>
+  <circle cx="100" cy="146" r="10" fill="#ffcc00"/><rect x="92" y="142" width="16" height="5" rx="2" fill="#0a0d11"/>
+  <!-- sidepod intakes -->
+  <rect x="56" y="122" width="22" height="8" rx="3" fill="#0a0d11"/><rect x="122" y="122" width="22" height="8" rx="3" fill="#0a0d11"/>
+  <!-- rear wing -->
+  <rect x="44" y="234" width="112" height="16" rx="3" fill="#232c37" stroke="#4a5361" stroke-width="2"/>
+  <rect x="44" y="234" width="112" height="4" fill="#ffcc00"/>
+</svg>

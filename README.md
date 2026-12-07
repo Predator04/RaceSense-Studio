@@ -99,7 +99,7 @@ The preset tabs sit along the top of every settings page.
 
 | Setting | Scope | Options |
 |---|---|---|
-| **Vehicle** | Preset | Car (4 tires), Motorcycle (front and rear) or Drag racing (rear tires only). Motorcycle and drag racing use the gauge's 2-tire mode, which labels the tires "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
+| **Vehicle** | Preset | Race car (4 tires), Motorcycle (front and rear) or Drag racing (rear tires only). Motorcycle and drag racing use the gauge's 2-tire mode, which labels the tires "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
 | **Pressure builds** | Preset | One slider per tire, laid out around a picture of the vehicle. Under each slider are In, Mid, Out and Avg temperature boxes; they fill in when the gauge log is read (automatically when the gauge connects, or with Read gauge log). Each tire also shows its inside, middle and outside temperature and their average, with the average on the wheel. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
 | **Same pressure build for all tires** | — | When on, moving one slider moves all four. It only links tires that are already equal; if they differ it asks before making them the same. |
 | **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your pressure builds (the gauge stores all four units). |

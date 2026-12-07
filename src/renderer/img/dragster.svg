@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 260" width="200" height="260">
+  <!-- Rear-engine dragster seen from above, nose up: skinny fronts, big rear slicks (drawn by the app on top). -->
+  <defs>
+    <linearGradient id="body" x1="0" x2="1">
+      <stop offset="0" stop-color="#1a212b"/><stop offset=".5" stop-color="#2b3542"/><stop offset="1" stop-color="#1a212b"/>
+    </linearGradient>
+  </defs>
+  <!-- front axle and rear axle -->
+  <line x1="70" y1="36" x2="130" y2="36" stroke="#4a5361" stroke-width="3"/>
+  <line x1="44" y1="196" x2="156" y2="196" stroke="#4a5361" stroke-width="5"/>
+  <!-- small front wing -->
+  <rect x="78" y="6" width="44" height="8" rx="3" fill="#ffcc00"/>
+  <!-- long chassis -->
+  <path d="M96 12 L104 12 L110 130 L124 150 L126 214 Q124 226 112 228 L88 228 Q76 226 74 214 L76 150 L90 130 Z"
+        fill="url(#body)" stroke="#4a5361" stroke-width="2"/>
+  <path d="M98 16 L102 16 L105 128 L95 128 Z" fill="#ffcc00" opacity=".85"/>
+  <!-- cockpit cage and helmet -->
+  <rect x="86" y="140" width="28" height="34" rx="8" fill="#0a0d11" stroke="#4a5361" stroke-width="2"/>
+  <circle cx="100" cy="158" r="10" fill="#ffcc00"/><rect x="92" y="154" width="16" height="5" rx="2" fill="#0a0d11"/>
+  <!-- engine and blower -->
+  <rect x="84" y="180" width="32" height="34" rx="4" fill="#232c37" stroke="#4a5361" stroke-width="2"/>
+  <rect x="92" y="186" width="16" height="22" rx="3" fill="#4a5361"/>
+  <!-- big rear wing -->
+  <rect x="34" y="234" width="132" height="18" rx="3" fill="#232c37" stroke="#4a5361" stroke-width="2"/>
+  <rect x="34" y="234" width="132" height="4" fill="#ffcc00"/>
+  <rect x="34" y="232" width="6" height="22" rx="2" fill="#4a5361"/><rect x="160" y="232" width="6" height="22" rx="2" fill="#4a5361"/>
+</svg>
