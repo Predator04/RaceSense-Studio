@@ -251,13 +251,13 @@
         if (box.checked && !allEqual()) {
           const first = TYRES[0];
           const v = S.fromPsi(valueOf(first[0]), u).toFixed(decimals(R.step));
-          const ok = await confirmBox('Use one target for all tyres?', `The targets are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
+          const ok = await confirmBox('Use one pressure build for all tyres?', `The pressure builds are different. Turning this on sets ${many} to the ${first[1].toLowerCase()} value (${v} ${UNIT_LABEL[u]}).`, 'Set them all');
           if (!ok) { box.checked = false; return; }
           keys.forEach((k) => { for (const slot of slotsOf[k]) p.targetsPsi[slot] = valueOf(first[0]); sliders[k].setValue(+v); });
           changed();
         }
         linked = box.checked; linkTyres = box.checked; persist();
-      } }), h('span', { class: 'track' }), `Same target for ${many}`);
+      } }), h('span', { class: 'track' }), `Same pressure build for ${many}`);
 
     const pickVehicle = (v) => {
       if (v === p.vehicle) return;
@@ -279,7 +279,7 @@
         card('press wide', 'Vehicle', 'What this preset is for. Motorcycle and drag racing use the gauge\'s 2-tyre mode; a car uses 4 tyres.',
           row('Vehicle', veh === 'drag' ? 'Rear tyres only' : veh === 'motorcycle' ? 'Front and rear' : 'Four tyres',
             seg([['car', 'Car'], ['motorcycle', 'Motorcycle'], ['drag', 'Drag racing']], veh, pickVehicle))),
-        card('press wide', 'Target pressures', 'The pressure each tyre should be set to. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your targets.',
+        card('press wide', 'Pressure builds', 'The pressure build for each tyre. Drag a slider or type a value; the gauge stores all units, so switching units later keeps your values.',
           h('div', { class: 'tyres' },
             h('div', { class: 'tyre-col' }, ...colL),
             pic,
@@ -296,10 +296,10 @@
               if (x > R2.max || x < R2.min) p.targetsPsi[k] = S.toPsi(Math.min(Math.max(x, R2.min), R2.max), v);
             }
             changed(true);
-            if (JSON.stringify(p.targetsPsi) !== before) toast(`Some targets were outside the ${UNIT_LABEL[v]} range (${R2.min}–${R2.max}) and were adjusted.`, 'warn');
+            if (JSON.stringify(p.targetsPsi) !== before) toast(`Some pressure builds were outside the ${UNIT_LABEL[v]} range (${R2.min}–${R2.max}) and were adjusted.`, 'warn');
           }))),
         card('press', 'Readout', 'How pressures appear on the gauge screen.',
-          row('Show as', 'Actual pressure, or the difference from target', seg([['actual', 'Actual'], ['offset', 'Offset']], p.display, (v) => { p.display = v; changed(); })),
+          row('Show as', 'Actual pressure, or the difference from the pressure build', seg([['actual', 'Actual'], ['offset', 'Offset']], p.display, (v) => { p.display = v; changed(); })),
           row('Resolution', 'High shows an extra decimal', seg([['normal', 'Normal'], ['high', 'High']], p.displayResolution, (v) => { p.displayResolution = v; changed(); }))),
       ),
     ];

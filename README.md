@@ -56,7 +56,7 @@ plug it into the PC.
 | Layout | One crowded window | Settings grouped into pages |
 | Numbers | Typed into boxes | Slider **and** number box, with the allowed range shown |
 | Presets | Fixed P1–P7 tabs | Tabs you add (**+**), remove (**×**, with Undo) and name |
-| Target pressures | One unit at a time | psi, bar, kPa or kg/cm², all kept in step |
+| Pressure builds | One unit at a time | psi, bar, kPa or kg/cm², all kept in step |
 | Gauge errors | — | Every screen message and start-up code explained in plain English |
 | Clock | Save ReadMe.txt by hand | One button |
 | Backups | — | Old `Setup.bin` / `App.bin` saved on the PC before every write |
@@ -100,10 +100,10 @@ The preset tabs sit along the top of every settings page.
 | Setting | Scope | Options |
 |---|---|---|
 | **Vehicle** | Preset | Car (4 tyres), Motorcycle (front and rear) or Drag racing (rear tyres only). Motorcycle and drag racing use the gauge's 2-tyre mode, which labels the tyres "F." and "R."; for drag racing measure the left rear at F. and the right rear at R. |
-| **Target pressures** | Preset | One slider per tyre, laid out around a picture of the vehicle. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
-| **Same target for all four tyres** | — | When on, moving one slider moves all four. It only links tyres that are already equal; if they differ it asks before making them the same. |
-| **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your targets (the gauge stores all four units). |
-| **Show as** | Preset | **Actual** pressure, or **Offset** (difference from target). |
+| **Pressure builds** | Preset | One slider per tyre, laid out around a picture of the vehicle. Ranges: 4.0–99.9 psi, 0.27–7.00 bar, 27–690 kPa, 0.28–7.00 kg/cm². |
+| **Same pressure build for all tyres** | — | When on, moving one slider moves all four. It only links tyres that are already equal; if they differ it asks before making them the same. |
+| **Pressure units** | Preset | psi, bar, kPa, kg/cm². Switching units keeps your pressure builds (the gauge stores all four units). |
+| **Show as** | Preset | **Actual** pressure, or **Offset** (difference from the pressure build). |
 | **Resolution** | Preset | Normal, or High (one extra decimal place). |
 
 The car diagram marks the **start tyre** with a **1** and shows the walking **direction** (↻ / ↺).
