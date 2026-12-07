@@ -50,6 +50,9 @@ function code(map, v) { return v === null ? null : (map[v] || 'unknown'); }
  * Parse RaceSense.CSV text. Returns { layout: 'tyres'|'single'|'unknown', readings, skipped }.
  * Throws on text that isn't a RaceSense log.
  */
+/** A logged ambient or track temperature; the gauge writes 00.0 when it didn't measure one. */
+const logTemp = (v) => { const n = num(v); return n === 0 ? null : n; };
+
 function parseGaugeCsv(text) {
   if (typeof text !== 'string') text = Buffer.from(text).toString('latin1');
   if (text.length > MAX_BYTES) throw new Error('This file is too big to be a RaceSense log.');
@@ -95,9 +98,9 @@ function parseGaugeCsv(text) {
         tyreSet: int(get('Set')),
         hotCold: code(HOT, hot),
         tyreType: code(TYRE, liner),
-        ambientTemp: num(get('AmbT')),
+        ambientTemp: logTemp(get('AmbT')),
         ambientPressure: num(get('AmbP')),
-        trackTemp: num(get('TrackT')),
+        trackTemp: logTemp(get('TrackT')),
         flags: int(get('Offset')),
         tyres,
       });
@@ -108,7 +111,7 @@ function parseGaugeCsv(text) {
       const n = int(get('Ntyres'));
       readings.push({
         time,
-        ambientTemp: num(get('AmbT')),
+        ambientTemp: logTemp(get('AmbT')),
         ambientPressure: num(get('AmbP')),
         pressures: n !== null && n >= 0 ? values.slice(0, n) : values,
       });

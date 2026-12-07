@@ -165,12 +165,18 @@ input[type=range].temp { --fill: var(--temp); }
 .tyre-col { display: grid; gap: 22px; }
 /* vehicle picture: a 200x260 top-down drawing (img/*.svg) with the tires, averages and start marker on top */
 .car {
-  position: relative; width: 200px; height: 260px; justify-self: center; margin-top: 18px;
+  position: relative; width: 200px; height: 260px; justify-self: center; margin-top: 46px;
   background: url(img/racecar.svg) center / 200px 260px no-repeat;
 }
 .car.veh-motorcycle { background-image: url(img/motorcycle.svg); }
 .car.veh-drag { background-image: url(img/dragster.svg); }
-.car::before { content: "FRONT"; position: absolute; top: -18px; left: 0; right: 0; text-align: center; color: var(--muted); font-size: 10px; letter-spacing: .2em; }
+/* arrow pointing to the front of the vehicle, with the word FRONT under it */
+.car::before {
+  content: ""; position: absolute; top: -44px; left: 50%; transform: translateX(-50%);
+  border-left: 14px solid transparent; border-right: 14px solid transparent; border-bottom: 18px solid var(--accent);
+  filter: drop-shadow(0 0 6px rgba(255, 204, 0, .45));
+}
+.car::after { content: "FRONT"; position: absolute; top: -22px; left: 0; right: 0; text-align: center; color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .25em; }
 .car .wheel {
   position: absolute; width: 26px; height: 54px; border-radius: 8px; border: 2px solid #4a5361;
   background: repeating-linear-gradient(0deg, #0a0d11 0 5px, #161b23 5px 7px);
