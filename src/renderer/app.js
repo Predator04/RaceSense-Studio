@@ -125,13 +125,15 @@
     return p;
   }
 
+  /** Counts setting changes, so a slow gauge read/write can tell if the user edited meanwhile. */
+  let editGen = 0;
   function changed(rerender = false) {
-    edited = true;
+    edited = true; editGen++;
     persist();
     if (rerender) render();
   }
-  /** The settings here now match the gauge (just read from it or written to it). */
-  function inSyncWithGauge() { edited = false; persist(); }
+  /** The settings here now match the gauge (just read from it or written to it), unless they were changed after `sinceGen`. */
+  function inSyncWithGauge(sinceGen = editGen) { if (editGen !== sinceGen) return; edited = false; persist(); }
 
   // ---------- controls ----------
   function seg(options, value, onPick, disabled = false) {
@@ -266,9 +268,12 @@
         ? `The reading at ${reading.time.replace('T', ' ')} has no temperatures (taken without the temperature probe), so the boxes show –. Pick another on the Readings page.`
         : `Tire temperatures from the reading at ${reading.time.replace('T', ' ')} (${TU()}). Pick another on the Readings page.`)
       : h('div', { class: 'temps-note-row' },
-        h('p', { class: 'desc temps-note' }, gauge ? 'Read the gauge log to show each tire\'s temperatures here.' : 'Connect the gauge (or open a saved RaceSense.CSV on the Readings page) to show each tire\'s temperatures here.'),
+        h('p', { class: 'desc temps-note' }, gaugeLog && gaugeLog.layout !== 'tyres'
+          ? 'The log was recorded in Gauge only mode, so it has no per-tire temperatures. See it on the Readings page.'
+          : gaugeLog ? 'The gauge log has no readings yet. Take some readings, then read the log again.'
+          : gauge ? 'Read the gauge log to show each tire\'s temperatures here.' : 'Connect the gauge (or open a saved RaceSense.CSV on the Readings page) to show each tire\'s temperatures here.'),
         gauge && !gauge.others.length ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => {
-          const r = await api.readGaugeLog(gauge.root);
+          const r = await api.readGaugeLog(targetRoot());
           gaugeLog = r; selReading = firstWithTemps(r); render();
           toast(r.readings.length ? `${r.readings.length} readings read from the gauge` : 'No readings stored on the gauge');
         }, { gaugeOp: true }) }, 'Read gauge log') : null);
@@ -367,13 +372,23 @@
           row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tires'], ['twoTyres', '2 tires']], p.gaugeMode, (v) => {
             p.gaugeMode = v;
             // keep the vehicle (Pressure page) in step with the mode
-            if (v === 'twoTyres') { p.startTyre = Math.min(p.startTyre, 1); if (p.vehicle === 'car') { p.vehicle = 'motorcycle'; S.mirrorTargets('motorcycle', p.targetsPsi); } }
-            else p.vehicle = 'car';
+            if (v === 'twoTyres') {
+              p.startTyre = Math.min(p.startTyre, 1);
+              if (p.vehicle === 'car') {
+                // remember the four pressure builds so switching back puts them back (as on the Pressure page)
+                carTargets.set(p, { targets: { ...p.targetsPsi }, changed: false });
+                p.vehicle = 'motorcycle'; S.mirrorTargets('motorcycle', p.targetsPsi);
+              }
+            } else if (p.vehicle !== 'car') {
+              const kept = carTargets.get(p);
+              p.vehicle = 'car';
+              if (kept && !kept.changed) Object.assign(p.targetsPsi, kept.targets);
+            }
             changed(true);
           }))),
         card('disp', 'Tire sequence', 'Which tire comes first and which way round the car you walk.',
           row('Start tire', null, seg(startOpts, p.startTyre, (v) => { p.startTyre = v; changed(); })),
-          row('Direction', two ? 'Not used in 2-tire mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Anticlockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
+          row('Direction', two ? 'Not used in 2-tire mode' : 'Around the car', seg([['CW', 'Clockwise'], ['CCW', 'Counterclockwise']], p.direction, (v) => { p.direction = v; changed(); }, two))),
         card('disp', 'Measurement order', 'What the gauge asks for at each tire.',
           row('Order', null, seg([['pressuresFirst', 'P first'], ['tempsFirst', 'T first'], ['pressuresOnly', 'P only'], ['tempsOnly', 'T only']], p.ordering, (v) => { p.ordering = v; changed(); }))),
         card('disp', 'Tire labels', 'Extra tags recorded with each set of readings.',
@@ -400,7 +415,7 @@
           slider({ name: 'Brightness', min: 0, max: 2, step: 1, value: bi, ticks: ['Low', 'Medium', 'Bright'], rangeText: '',
             onInput: (v) => { g.brightness = S.BRIGHTNESS[v]; preview.className = `oled ${g.brightness}`; }, onCommit: () => changed() }),
           h('div', { style: 'margin-top:16px' }, preview)),
-        card('disp', 'Date', 'Date format used on screen and in the log.',
+        card('disp', 'Date', 'Date format shown on the gauge screen. The log file (RaceSense.CSV) always uses dd/mm/yyyy.',
           row('Date format', null, seg([['dmy', 'dd/mm/yyyy'], ['mdy', 'mm/dd/yyyy'], ['ymd', 'yyyy/mm/dd']], g.dateFormat, (v) => { g.dateFormat = v; changed(true); }))),
       ),
     ];
@@ -419,7 +434,7 @@
           inp.setSelectionRange(pos, pos);
         }
         g.sessionLabels[i] = inp.value;
-        edited = true; // a gauge setting: a gauge plugged in now mustn't replace it
+        edited = true; editGen++; // a gauge setting: a gauge plugged in now mustn't replace it
         markEnds(); persist();
       });
       return inp;
@@ -466,13 +481,13 @@
       const root = gauge && gauge.root;
       const reb = firmware.kind === 'rebooter';
       const ok = await confirmBox(`Install ${reb ? 'the Rebooter (step 1)' : 'firmware'}? (experimental)`,
-        `This writes ${baseName(firmware.path)} to App.bin on the gauge (${driveLabel(root)}). Keep the USB lead connected until it says it's finished. If this copy is interrupted the gauge stays in USB update mode and you can install again.` +
+        `This writes ${baseName(firmware.path)} to App.bin on the gauge (${driveLabel(root)}). Keep the USB cable connected until it says it's finished. If this copy is interrupted the gauge stays in USB update mode and you can install again.` +
         (reb ? '\n\nWARNING: after this copy, the Rebooter replaces the gauge\'s bootloader when you switch the gauge on. If the gauge loses power during that step it can be bricked (only a hardware programmer could fix it). Charge the gauge fully first. Only use the Rebooter if Fastmate\'s instructions for your update call for it.' : ''), 'Install');
       if (!ok) return;
       const r = await api.installFirmware(root);
       if (r.kind === 'rebooter') {
         await confirmBox('Rebooter copied: finish step 1',
-          'Make sure the gauge is charged. Unplug the USB lead and make sure the gauge is off (screen blank). Then press and hold the power button until the screen shows "Rebooter" and "Done 0", and let go.\n\nDo not press buttons or let the battery run down while it shows "Rebooter".\n\nAfter that, turn it off, plug it back in and install the firmware package (step 2).', 'OK');
+          'Make sure the gauge is charged. Unplug the USB cable and make sure the gauge is off (screen blank). Then press and hold the power button until the screen shows "Rebooter" and "Done 0", and let go.\n\nDo not press buttons or let the battery run down while it shows "Rebooter".\n\nAfter that, turn it off, plug it back in and install the firmware package (step 2).', 'OK');
       } else {
         toast('Firmware written. Unplug the gauge; it starts the new firmware when switched on.');
       }
@@ -501,7 +516,7 @@
         (b.verified
           ? 'This copy was made by this app when it installed that firmware, so it is known to be complete.'
           : 'This copy was read off the gauge before an install. The app checks it is gauge firmware and that it wasn\'t saved after an unfinished write, but can\'t prove every byte; if the gauge misbehaves afterwards, install a Fastmate package.') +
-        ' Keep the USB lead connected until it says it\'s finished.', 'Restore');
+        ' Keep the USB cable connected until it says it\'s finished.', 'Restore');
       if (!ok) return;
       const r = await api.restoreFirmware(root);
       toast(r.warning || 'Firmware restored. Unplug the gauge; it starts that firmware when switched on.', r.warning ? 'warn' : 'ok');
@@ -528,7 +543,7 @@
         card('disp', 'Battery', null,
           h('div', { class: 'note' }, 'Battery level will show in the top bar once the gauge reports it. The current gauge firmware (v1.44) shows battery warnings on its own screen but doesn\'t put the level in any file on its USB drive.')),
         card('disp', 'Presets', 'How many presets the gauge lets you choose from. Use + on the tab bar to add one.',
-          slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: 'of 7',
+          slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: `of ${S.MAX_PRESETS}`,
             onInput: (v) => { cfg.global.limitPresets = Math.round(v); }, onCommit: () => { active = Math.min(active, cfg.global.limitPresets - 1); changed(); renderPresets(); } })),
         card('disp', 'Gauge setup menu', 'Locked stops anyone changing settings on the gauge itself (and hides advanced recall), so settings only come from this app. Same as Fastmate\'s NoSetup.bin. Takes effect when written to the gauge.',
           seg([['open', 'Open'], ['locked', 'Locked']], cfg.global.setupLocked ? 'locked' : 'open', (v) => { cfg.global.setupLocked = v === 'locked'; changed(); })),
@@ -687,7 +702,7 @@
   const firstWithTemps = (log) => Math.max(0, (log && log.readings || []).findIndex((x) => x.tyres && Object.values(x.tyres).some((t) => t.tempAvg !== null)));
   /** Race-car pressure builds remembered while a preset is switched to a 2-tire vehicle. */
   const carTargets = new WeakMap();
-  const NO_TEMPS ={ tempIn: null, tempMid: null, tempOut: null, tempAvg: null };
+  const NO_TEMPS = { tempIn: null, tempMid: null, tempOut: null, tempAvg: null };
   const shownReading = () => (gaugeLog && gaugeLog.layout === 'tyres' && gaugeLog.readings.length
     ? gaugeLog.readings[Math.min(selReading, gaugeLog.readings.length - 1)] : null);
 
@@ -731,7 +746,7 @@
 
     const readBtn = h('button', { class: 'btn primary', disabled: !usable || gaugeOpRunning,
       title: !gauge ? 'Connect the gauge first' : !usable ? 'More than one gauge drive is connected' : '' }, 'Read from gauge');
-    readBtn.addEventListener('click', () => busy(readBtn, async () => loaded(await api.readGaugeLog(gauge.root), 'read from the gauge'), { gaugeOp: true }));
+    readBtn.addEventListener('click', () => busy(readBtn, async () => loaded(await api.readGaugeLog(targetRoot()), 'read from the gauge'), { gaugeOp: true }));
     const openBtn = h('button', { class: 'btn' }, 'Open CSV file…');
     openBtn.addEventListener('click', () => busy(openBtn, async () => { const r = await api.openLogFile(); if (r) loaded(r, `in ${r.name}`); }));
     const jsonBtn = h('button', { class: 'btn primary', disabled: !gaugeLog }, 'Export JSON…');
@@ -848,7 +863,7 @@
       }
       bar.append(tab);
     }
-    const add = h('button', { class: 'add-preset', title: n >= S.MAX_PRESETS ? 'The gauge holds up to 7 presets' : 'Add preset', disabled: n >= S.MAX_PRESETS }, '+');
+    const add = h('button', { class: 'add-preset', title: n >= S.MAX_PRESETS ? `The gauge holds up to ${S.MAX_PRESETS} presets` : 'Add preset', disabled: n >= S.MAX_PRESETS }, '+');
     add.addEventListener('click', () => {
       // A preset hidden by lowering "Active presets" is shown again rather than overwritten.
       const hidden = cfg.presets[n];
@@ -943,8 +958,12 @@
     if (polling) return;
     polling = true;
     const before = gauge ? `${gauge.root}|${gauge.others.join(',')}` : '';
-    try { gauge = await api.findGauge(); pollFails = 0; }
-    catch (e) {
+    try {
+      const found = await api.findGauge(); pollFails = 0;
+      // a drive can drop out of one check for a moment; only call it unplugged when it's gone twice running
+      if (!found && gauge && !pollGauge.missedOnce) pollGauge.missedOnce = true;
+      else { gauge = found; pollGauge.missedOnce = false; }
+    } catch (e) {
       gauge = null;
       if (++pollFails === 3) toast(`Can't check for the gauge: ${errMsg(e)}`, 'err');
     } finally { polling = false; }
@@ -958,7 +977,9 @@
       if (!before !== !after) toast(gauge ? `Gauge connected on ${driveLabel(gauge.root)}` : 'Gauge disconnected', gauge ? 'ok' : 'warn');
       else if (gauge && gauge.others.length) toast('More than one gauge drive is connected. Unplug the others before reading or writing.', 'warn');
       // don't rebuild the Device page mid-operation (that would re-enable its buttons)
-      if (section === 'device' && !gaugeOpRunning) render();
+      // (other pages too, so their gauge buttons appear/disappear; not while the user is typing)
+      const typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+      if (!gaugeOpRunning && (section === 'device' || !typing)) render();
     }
     // a gauge just appeared (or was there at start-up): pull its setup and log
     if (gauge && !gauge.others.length && before !== after) autoPull(gauge.root);
@@ -990,10 +1011,13 @@
       if (!edited) {
         try {
           const r = await retry(() => api.readSetupFromGauge(root));
-          loadConfig(r.config, where, r.warnings);
-          inSyncWithGauge();
-          if (r.warnings && r.warnings.length) warn = `Loaded from ${where}, but: ${r.warnings.join(' ')}`;
-          done.push('setup');
+          // the user may have changed something while it was retrying: don't overwrite that
+          if (!edited) {
+            loadConfig(r.config, where, r.warnings, { quiet: true });
+            inSyncWithGauge();
+            if (r.warnings && r.warnings.length) warn = `Loaded from ${where}, but: ${r.warnings.join(' ')}`;
+            done.push('setup');
+          }
         } catch (e) {
           api.log('warn', `auto read of the gauge setup: ${errMsg(e)}`);
           warn = `Couldn't read the setup from ${where}: ${errMsg(e)} Try Read gauge.`;
@@ -1018,7 +1042,7 @@
     else if (done.length) toast(`Loaded the ${done.join(' and ')} from ${where}`);
   }
 
-  function loadConfig(c, from, warnings) {
+  function loadConfig(c, from, warnings, { quiet = false } = {}) {
     const before = cfg;
     cfg = S.normalize(c);
     // A drag preset with the same target on both rears looks exactly like a motorcycle in the
@@ -1029,9 +1053,11 @@
     });
     // preset names are only stored on this PC and are just labels for the tabs; keep them all
     // (including for presets that are hidden right now). Rename a tab if it no longer fits.
-    active = 0;
+    // stay on the same preset tab if the loaded setup still has it
+    if (active >= cfg.global.limitPresets) active = 0;
     changed();
     renderPresets(); render();
+    if (quiet) return;
     if (warnings && warnings.length) toast(`Loaded from ${from}, but: ${warnings.join(' ')}`, 'warn');
     else toast(`Loaded setup from ${from}`);
   }
@@ -1057,10 +1083,11 @@
   }, { gaugeOp: true }));
   $('#btnWrite').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const root = targetRoot();
-    const ok = await confirmBox('Write setup to gauge?', `Replaces Setup.bin on the gauge (${driveLabel(root)}) with these ${cfg.global.limitPresets} preset(s) and global settings. The current Setup.bin is backed up on this PC first.`, 'Write');
+    const ok = await confirmBox('Write setup to gauge?', `Replaces Setup.bin on the gauge (${driveLabel(root)}) with ${cfg.global.limitPresets === 1 ? 'this preset' : `these ${cfg.global.limitPresets} presets`} and global settings. The current Setup.bin is backed up on this PC first.`, 'Write');
     if (!ok) return;
+    const gen = editGen;
     const r = await api.writeSetupToGauge(cfg, root);
-    inSyncWithGauge();
+    inSyncWithGauge(gen); // a change made while it was writing isn't on the gauge: keep it marked
     toast(r.warning ? `Setup written to ${driveLabel(r.root)}, but: ${r.warning}` : `Setup written to ${driveLabel(r.root)}. Unplug the gauge to use it.`, r.warning ? 'warn' : 'ok');
   }, { gaugeOp: true }));
 

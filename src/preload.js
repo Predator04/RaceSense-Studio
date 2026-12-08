@@ -25,7 +25,7 @@ contextBridge.exposeInMainWorld('gaugeAPI', {
   openLogFile: () => call('readings:openCsv'),
   exportReadingsJson: () => call('readings:saveJson'),
   saveLogCsv: () => call('readings:saveCsv'),
-  pickFirmware:() => call('firmware:pick'),
+  pickFirmware: () => call('firmware:pick'),
   installFirmware: (root) => call('firmware:install', root),
   pickRestore: () => call('firmware:pickRestore'),
   restoreFirmware: (root) => call('firmware:restore', root),
