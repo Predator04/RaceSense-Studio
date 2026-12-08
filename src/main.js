@@ -25,11 +25,17 @@ function log(level, ...args) {
     const line = `${new Date().toISOString()} [${level}] ${args.map(str).join(' ')}\n`;
     if (level !== 'info') process.stderr.write(line);
     if (!logFile) logFile = path.join(app.getPath('userData'), 'racesense-studio.log');
-    // keep the log small: start over past 1 MB
-    try { if (fsSync.statSync(logFile).size > 1024 * 1024) fsSync.writeFileSync(logFile, ''); } catch { /* new file */ }
+    // keep the log small: past 1 MB move it to racesense-studio.old.log (keeping the lines just
+    // before, which matter when sending it in) and start a new one. Checked every 50 lines.
+    if (++log.lines % 50 === 1) {
+      try {
+        if (fsSync.statSync(logFile).size > 1024 * 1024) fsSync.renameSync(logFile, logFile.replace(/\.log$/, '.old.log'));
+      } catch { /* new file */ }
+    }
     fsSync.appendFileSync(logFile, line);
   } catch { /* logging must never crash the app */ }
 }
+log.lines = 0;
 
 process.on('uncaughtException', (err) => {
   log('fatal', 'uncaughtException', err);
@@ -196,6 +202,7 @@ async function writeGaugeFile(root, target, bytes, { restore, compareFrom } = {}
         log('error', 'could not put the previous file back', e2);
         throw new UserError(`${msg} The previous ${path.basename(target)} could not be put back either.`);
       }
+      throw new UserError(`${msg} The previous ${path.basename(target)} was put back, so the gauge is as it was.`);
     }
     throw new UserError(msg);
   } finally {
@@ -377,6 +384,12 @@ handle('gauge:readSetup', 'Reading the gauge', async (_e, root) => {
   if (writesInFlight > 0) throw new UserError('Wait for the current gauge operation to finish.');
   const g = await requireGauge(checkRoot(root));
   const buf = await fs.readFile(path.join(g.root, 'Setup.bin'));
+  // a new or factory-reset gauge has a blank (all 0xFF) setup: show defaults with one clear note
+  // instead of a screenful of "out of range" warnings
+  if (buf.length && buf.filter((b) => b === 0xff).length / buf.length > 0.9) {
+    log('info', 'gauge Setup.bin is blank; defaults shown');
+    return { blank: true, config: SetupBin.defaultConfig(), warnings: ['the gauge has no setup yet, so default settings are shown. Change them and use Write to gauge.'] };
+  }
   const check = SetupBin.inspect(buf);
   if (!check.ok) {
     throw new UserError(`The gauge's Setup.bin looks damaged. ${check.warnings.join(' ')} Write a fresh setup from this app, or use Open to load a backup from ${path.join(app.getPath('userData'), 'backups')}.`);

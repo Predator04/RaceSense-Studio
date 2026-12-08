@@ -106,3 +106,13 @@ test('Setup.bin read off a gauge (blank first sector) gives no warning', () => {
   b[600] = 7;
   assert.equal(S.inspect(b).warnings.length, 1);
 });
+
+test('gauge codes match firmware v1.44 (checked against the disassembly)', () => {
+  const M = require('../src/shared/gaugemessages.js');
+  assert.match(M.step('55').name, /switched off/i);
+  assert.match(M.step('47').name, /stored data/i);
+  assert.match(M.faults('F10').known[0].name, /memory chip/i);
+  assert.match(M.faults('F80').known[0].name, /timed out/i);
+  // every step listed on the Gauge messages page has an entry
+  for (const c of [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x4B, 0x4C, 0x4D, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56]) assert.ok(M.STEPS[c], c.toString(16));
+});

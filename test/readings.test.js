@@ -76,6 +76,23 @@ test('isoTime refuses impossible dates', () => {
   assert.equal(R.isoTime('23:59:59', '31/12/2099'), '2099-12-31T23:59:59');
   assert.equal(R.isoTime('24:00:00', '01/01/2026'), null);
   assert.equal(R.isoTime('12:00:00', '2026/01/01'), null);
+  // day must exist in that month
+  assert.equal(R.isoTime('12:00:00', '31/02/2026'), null);
+  assert.equal(R.isoTime('12:00:00', '31/04/2026'), null);
+  assert.equal(R.isoTime('12:00:00', '29/02/2027'), null);
+  assert.equal(R.isoTime('12:00:00', '29/02/2028'), '2028-02-29T12:00:00');
+});
+
+test('a byte-order mark (Excel "CSV UTF-8") and any line ending are accepted', () => {
+  const body = `${HEADER}\r\n${ROW1}\r\n${ROW2}\r\n`;
+  // main reads the file as latin1, so the BOM bytes arrive as three characters
+  const latin1Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body, 'latin1')]).toString('latin1');
+  for (const text of [latin1Bom, `﻿${body}`, body.replace(/\r\n/g, '\n'), body.replace(/\r\n/g, '\r'), `${HEADER}\n${ROW1}\r\n${ROW2}\r`]) {
+    const { layout, readings, skipped } = R.parseGaugeCsv(text);
+    assert.equal(layout, 'tyres');
+    assert.equal(readings.length, 2);
+    assert.equal(skipped, 0);
+  }
 });
 
 test('real gauge number format; no probe means no temperatures', () => {

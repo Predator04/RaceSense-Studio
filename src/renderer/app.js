@@ -38,6 +38,13 @@
   let appInfo = null;
 
   const persist = () => {
+    // a dot on Write to gauge while there are changes here the gauge doesn't have yet
+    const wb = document.querySelector('#btnWrite');
+    if (wb) {
+      wb.classList.toggle('unsaved', edited);
+      wb.dataset.unsaved = edited ? 'Changes here are not on the gauge yet' : '';
+      if (!wb.disabled) wb.title = wb.dataset.unsaved;
+    }
     try { localStorage.setItem(STORE, JSON.stringify({ cfg, names, notes, edited })); }
     catch (e) { api.log('error', `persist: ${errMsg(e)}`); toast('Could not save your changes on this PC. Use Save to keep a copy.', 'err'); }
   };
@@ -169,6 +176,11 @@
     const clamp = (v) => Math.min(Math.max(v, opts.min), opts.max);
     range.addEventListener('input', () => { const v = +range.value; show(v); opts.onInput(v); });
     range.addEventListener('change', () => opts.onCommit && opts.onCommit());
+    // ↑ / ↓ step the value like − / +; Escape puts back the value before typing
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); nudge(e.key === 'ArrowUp' ? 1 : -1); }
+      else if (e.key === 'Escape') { show(+range.value); box.blur(); }
+    });
     box.addEventListener('change', () => {
       const raw = parseFloat(String(box.value).replace(',', '.'));
       if (!Number.isFinite(raw)) { toast(`Enter a number between ${opts.min} and ${opts.max}`, 'warn'); return show(+range.value); }
@@ -178,7 +190,7 @@
     });
     const ticks = opts.ticks ? h('div', { class: 'ticks' }, opts.ticks.map((t) => h('span', {}, t))) : null;
     const head = opts.name ? h('div', { class: 'slider-head' }, h('span', { class: 'name' }, opts.name),
-      h('span', { class: 'range' }, opts.rangeText || `${opts.min}–${opts.max} ${opts.unit || ''}`)) : null;
+      h('span', { class: 'range' }, opts.rangeText !== undefined ? opts.rangeText : `${opts.min}–${opts.max} ${opts.unit || ''}`)) : null;
     // opts.noRange: just the number box with - / + buttons (no slider bar)
     const nudge = (dir) => {
       const v = snap(clamp(+range.value + dir * opts.step));
@@ -197,11 +209,14 @@
 
   const row = (label, sub, control) => h('div', { class: 'row' }, h('div', { class: 'label' }, label, sub ? h('small', {}, sub) : null), control);
   const card = (cls, title, desc, ...body) => h('section', { class: `card ${cls}` }, h('h3', {}, h('span', { class: 'tag' }), title), desc ? h('p', { class: 'desc' }, desc) : null, ...body);
+  // "Preset 1", or "P1 · Name" once the preset has its own name (not "Preset · Preset 1")
+  const scopeText = () => { const n = presetName(active); return n === `Preset ${active + 1}` ? n : `P${active + 1} · ${n}`; };
+  // scope: 'preset' | 'global' | null (pages that aren't settings, e.g. Readings, show no badge)
   const title = (t, scope) => h('div', { class: 'section-title' }, h('h2', {}, t),
-    h('span', { class: `scope ${scope === 'preset' ? 'preset' : ''}`, 'data-scope': scope }, scope === 'preset' ? `Preset · ${presetName(active)}` : 'Global'));
+    scope ? h('span', { class: `scope ${scope === 'preset' ? 'preset' : ''}`, 'data-scope': scope, title: scope === 'preset' ? 'Settings on this page belong to the selected preset' : 'Settings on this page apply to every preset' }, scope === 'preset' ? scopeText() : 'Global') : null);
   const refreshTitle = () => {
     const s = document.querySelector('[data-scope="preset"]');
-    if (s) s.textContent = `Preset · ${presetName(active)}`;
+    if (s) s.textContent = scopeText();
   };
 
   const UNIT_LABEL = { psi: 'psi', bar: 'bar', kPa: 'kPa', kgf: 'kg/cm²' };
@@ -366,7 +381,7 @@
       title('Measuring', 'preset'),
       h('div', { class: 'grid' },
         card('disp', 'Car', 'Identifies the car in the gauge log (RaceSense.CSV).',
-          slider({ name: 'Car number', min: 0, max: 255, step: 1, value: p.carNumber, unit: '#',
+          slider({ name: 'Car number', min: 0, max: 255, step: 1, value: p.carNumber, unit: '', rangeText: '0–255',
             onInput: (v) => { p.carNumber = Math.round(v); }, onCommit: () => { changed(); renderPresets(); refreshTitle(); } })),
         card('disp', 'Mode', 'How many tires the gauge walks through.',
           row('Gauge mode', null, seg([['gauge', 'Gauge only'], ['fourTyres', '4 tires'], ['twoTyres', '2 tires']], p.gaugeMode, (v) => {
@@ -445,15 +460,15 @@
       inputs.forEach((inp, i) => inp.classList.toggle('end', end !== -1 && i > end));
       const used = end === -1 ? 8 : end;
       // per the gauge manual: a blank first label turns labelling off, and at least 2 are needed
-      labelNote.textContent = used === 0 ? 'Session labelling is off (first label blank).'
-        : used === 1 ? 'The gauge needs at least 2 labels; with only one, add a second or clear it to turn labelling off.' : '';
+      labelNote.textContent = used === 0 ? 'Session labels are off (first label blank).'
+        : used === 1 ? 'The gauge needs at least 2 labels; with only one, add a second or clear it to turn session labels off.' : '';
       labelNote.hidden = !labelNote.textContent;
     };
     markEnds();
     return [
       title('Sessions', 'global'),
       h('div', { class: 'grid' },
-        card('disp wide', 'Session labels', 'Up to 8 session names (max 4 characters), e.g. FP1, Q, R1. Use at least 2. The first blank label ends the list; leave the first blank to turn labelling off. After readings the gauge lets you scroll the list and pick one.',
+        card('disp wide', 'Session labels', 'Up to 8 session names (max 4 characters), e.g. FP1, Q, R1. Use at least 2. The first blank label ends the list; leave the first blank to turn session labels off. After readings the gauge lets you scroll the list and pick one.',
           h('div', { class: 'labels' }, inputs.map((inp, i) => h('div', { class: 'lab' }, h('small', {}, `Session ${i + 1}`), inp))),
           labelNote)),
     ];
@@ -543,7 +558,7 @@
         card('disp', 'Battery', null,
           h('div', { class: 'note' }, 'Battery level will show in the top bar once the gauge reports it. The current gauge firmware (v1.44) shows battery warnings on its own screen but doesn\'t put the level in any file on its USB drive.')),
         card('disp', 'Presets', 'How many presets the gauge lets you choose from. Use + on the tab bar to add one.',
-          slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: `of ${S.MAX_PRESETS}`,
+          slider({ name: 'Active presets', min: 1, max: S.MAX_PRESETS, step: 1, value: cfg.global.limitPresets, unit: `of ${S.MAX_PRESETS}`, rangeText: '',
             onInput: (v) => { cfg.global.limitPresets = Math.round(v); }, onCommit: () => { active = Math.min(active, cfg.global.limitPresets - 1); changed(); renderPresets(); } })),
         card('disp', 'Gauge setup menu', 'Locked stops anyone changing settings on the gauge itself (and hides advanced recall), so settings only come from this app. Same as Fastmate\'s NoSetup.bin. Takes effect when written to the gauge.',
           seg([['open', 'Open'], ['locked', 'Locked']], cfg.global.setupLocked ? 'locked' : 'open', (v) => { cfg.global.setupLocked = v === 'locked'; changed(); })),
@@ -630,6 +645,9 @@
     const sure = (x) => (x.sure ? null : h('span', { class: 'guess', title: 'Worked out from the surrounding firmware code, not seen directly' }, 'best guess'));
     const decode = () => {
       const rows = [];
+      // the whole message typed or pasted into one box, e.g. "LAST 46 F00": split it into both boxes
+      const both = /^\s*last\s*([0-9a-f]{1,2})\s*f\s*([0-9a-f]{1,2})\s*$/i.exec(stepIn.value);
+      if (both) { stepIn.value = both[1].toUpperCase(); fIn.value = both[2].padStart(2, '0').toUpperCase(); }
       if (stepIn.value.trim()) {
         const s = M.step(stepIn.value);
         rows.push(s
@@ -639,7 +657,9 @@
       if (fIn.value.trim()) {
         const f = M.faults(fIn.value);
         if (!f) rows.push(h('div', { class: 'decode-row bad' }, 'F code must be a hex number, e.g. 00 or 03.'));
-        else if (!f.value) rows.push(h('div', { class: 'decode-row' }, h('b', {}, 'F00: no faults recorded')));
+        // "F3" reads as the value F3; the gauge always shows two digits after the F, so say so
+        if (f && /^f[0-9a-e]$/i.test(fIn.value.trim())) rows.push(h('div', { class: 'decode-row bad' }, `Read as F${fIn.value.trim().slice(1).toUpperCase()} hex. If the gauge shows "F0${fIn.value.trim().slice(1).toUpperCase()}", type 0${fIn.value.trim().slice(1).toUpperCase()}.`));
+        if (!f) { /* handled below */ } else if (!f.value) rows.push(h('div', { class: 'decode-row' }, h('b', {}, 'F00: no faults recorded')));
         else {
           f.known.forEach((x) => rows.push(h('div', { class: 'decode-row' }, h('b', {}, `Fault ${x.bit.toString(16).padStart(2, '0').toUpperCase()}: ${x.name}`), sure(x), h('p', {}, x.meaning))));
           if (f.unknown) rows.push(h('div', { class: 'decode-row' }, h('b', {}, `Fault bits ${f.unknown.toString(16).toUpperCase()}: not identified`), h('p', {}, 'Set by a part of the firmware we have not mapped yet.')));
@@ -657,13 +677,13 @@
       .map(([c, s]) => h('tr', {}, h('td', { class: 'mono' }, Number(c).toString(16).toUpperCase()), h('td', {}, s.name, ' ', sure(s)), h('td', {}, s.meaning)));
 
     return [
-      title('Gauge messages', 'global'),
+      title('Gauge messages', null),
       h('div', { class: 'grid' },
         card('disp wide', 'Decode a code', 'At start-up the gauge shows a step code in the bottom-right corner (e.g. 46). After a crash or fault it shows "LAST xx Fxx". Type the numbers here.',
           h('div', { class: 'code-form' },
             h('label', {}, 'LAST / step code', stepIn), h('label', {}, 'F code (optional)', fIn)),
           out),
-        card('disp wide', 'Screen messages', 'Every message in gauge firmware v1.44, in plain English.',
+        card('disp wide', 'Screen messages', 'Every message the gauge can show (firmware v1.44 and its USB update screens), in plain English.',
           h('div', { class: 'msg-list' }, M.MESSAGES.map((m) => h('div', { class: `msg ${m.level}` },
             h('div', { class: 'msg-head' }, h('span', { class: 'oled-text' }, m.text), h('span', { class: `lvl ${m.level}` }, LEVEL[m.level]), sure(m)),
             h('p', {}, m.meaning),
@@ -749,7 +769,7 @@
     readBtn.addEventListener('click', () => busy(readBtn, async () => loaded(await api.readGaugeLog(targetRoot()), 'read from the gauge'), { gaugeOp: true }));
     const openBtn = h('button', { class: 'btn' }, 'Open CSV file…');
     openBtn.addEventListener('click', () => busy(openBtn, async () => { const r = await api.openLogFile(); if (r) loaded(r, `in ${r.name}`); }));
-    const jsonBtn = h('button', { class: 'btn primary', disabled: !gaugeLog }, 'Export JSON…');
+    const jsonBtn = h('button', { class: 'btn', disabled: !gaugeLog }, 'Export JSON…');
     jsonBtn.addEventListener('click', () => busy(jsonBtn, async () => {
       const r = await api.exportReadingsJson();
       if (r) toast(`Exported ${r.count} reading${r.count === 1 ? '' : 's'} to ${r.path}`);
@@ -803,7 +823,7 @@
           h('tbody', {}, rows.map((cells, i) => h('tr', { class: i === selReading ? 'sel' : '', title: 'Show this reading on the vehicle',
             onclick: () => { selReading = i; render(); } }, cells.map((c) => h('td', { class: c.cls || '' }, String(c.v))))))))));
     }
-    return [title('Readings', 'global'), h('div', { class: 'grid' }, ...cards)];
+    return [title('Readings', null), h('div', { class: 'grid' }, ...cards)];
   }
 
   const SECTIONS = { pressure: sectionPressure, temperature: sectionTemperature, gauge: sectionGauge, display: sectionDisplay, sessions: sectionSessions, readings: sectionReadings, device: sectionDevice, help: sectionHelp };
@@ -818,7 +838,7 @@
       // the tab is a focusable element so presets can be picked and renamed from the keyboard
       const tab = h('div', { class: `preset${i === active ? ' active' : ''}`, role: 'tab', tabindex: '0',
         'aria-selected': String(i === active), title: 'Double-click or press F2 to rename' },
-        h('span', { class: 'num' }, `P${i + 1}`), h('span', { class: 'nm' }, presetName(i)));
+        h('span', { class: 'num' }, `P${i + 1}`), h('span', { class: 'nm', title: presetName(i) }, presetName(i)));
       const select = () => {
         if (i === active) return; // don't rebuild the tabs, or a double-click would land on a removed tab
         active = i;
@@ -867,7 +887,8 @@
     add.addEventListener('click', () => {
       // A preset hidden by lowering "Active presets" is shown again rather than overwritten.
       const hidden = cfg.presets[n];
-      if (hidden && JSON.stringify(hidden) !== JSON.stringify(S.defaultPreset())) {
+      // (a hidden preset with default settings still counts if it has a name or notes)
+      if (hidden && (JSON.stringify(hidden) !== JSON.stringify(S.defaultPreset()) || names[n] || notes[n])) {
         cfg.global.limitPresets = n + 1;
         active = n;
         changed(); renderPresets(); render();
@@ -940,7 +961,7 @@
       const b = $(id);
       if (b.dataset.busy) continue;
       b.disabled = !usable;
-      b.title = !gauge ? 'Connect the gauge first' : !usable ? 'More than one gauge drive is connected' : b.dataset.tip || '';
+      b.title = !gauge ? 'Connect the gauge first' : !usable ? 'More than one gauge drive is connected' : b.dataset.unsaved || b.dataset.tip || '';
     }
     for (const id of ['#btnOpen', '#btnSave']) if (!$(id).dataset.busy) $(id).disabled = false;
   }
@@ -1014,7 +1035,7 @@
           // the user may have changed something while it was retrying: don't overwrite that
           if (!edited) {
             loadConfig(r.config, where, r.warnings, { quiet: true });
-            inSyncWithGauge();
+            if (!r.blank) inSyncWithGauge(); // blank gauge: the defaults shown aren't on it
             if (r.warnings && r.warnings.length) warn = `Loaded from ${where}, but: ${r.warnings.join(' ')}`;
             done.push('setup');
           }
@@ -1043,6 +1064,12 @@
   }
 
   function loadConfig(c, from, warnings, { quiet = false } = {}) {
+    // an Undo still on screen (e.g. for a deleted preset) belongs to the old setup: drop it so it
+    // can't put that preset into this one
+    if (toast.hasAction) {
+      clearTimeout(toast.t); toast.hasAction = false; toast.queued = null;
+      const t = $('#toast'); t.className = 'toast'; t.replaceChildren();
+    }
     const before = cfg;
     cfg = S.normalize(c);
     // A drag preset with the same target on both rears looks exactly like a motorcycle in the
@@ -1079,7 +1106,7 @@
     if (!ok) return;
     const r = await api.readSetupFromGauge(root);
     loadConfig(r.config, `the gauge (${driveLabel(root)})`, r.warnings);
-    inSyncWithGauge();
+    if (!r.blank) inSyncWithGauge(); // blank gauge: the defaults shown aren't on it
   }, { gaugeOp: true }));
   $('#btnWrite').addEventListener('click', (e) => busy(e.currentTarget, async () => {
     const root = targetRoot();

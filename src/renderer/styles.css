@@ -355,3 +355,12 @@ table.codes.readings tbody tr.sel td { background: rgba(255, 122, 69, .12); }
 .car .dir.dim { opacity: .2; }
 .temps-note { margin: 12px 0 0; }
 .temps-note-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; } .temps-note-row .temps-note { margin: 0; }
+
+/* Write to gauge: a dot while there are changes here the gauge doesn't have yet */
+#btnWrite { position: relative; }
+#btnWrite.unsaved::after {
+  content: ''; position: absolute; top: -4px; right: -4px; width: 11px; height: 11px; border-radius: 50%;
+  background: #ff8a3d; border: 2px solid var(--bg);
+}
+/* long preset names: cut off with … so the + button stays on screen (full name in the tooltip) */
+.preset .nm { display: inline-block; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }

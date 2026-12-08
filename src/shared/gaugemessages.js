@@ -8,20 +8,20 @@
 
   /** Text messages the gauge can show. */
   const MESSAGES = [
-    { text: 'P-SENSOR ERR', level: 'fault', sure: true,
-      meaning: 'The pressure sensor chip did not answer. At power-up the gauge asks the sensor up to 400 times; if it never replies it records a fault, and this message shows on the next start-up.',
+    { text: 'P-SENSOR ERR', level: 'fault', sure: false,
+      meaning: 'The pressure sensor chip did not answer. At power-up the gauge asks the sensor up to 400 times; if it never replies it records fault F02. In firmware v1.44 that fault normally shows at the next start-up as "LAST xx F02"; this text screen is in the firmware but is rarely if ever reached.',
       fix: 'Hardware fault: a failed pressure sensor or a loose connection or cable inside the gauge. Settings cannot cause it. If it keeps appearing, contact the maker for a repair.' },
     { text: 'WDOG RST', level: 'fault', sure: true,
       meaning: 'The gauge froze and its watchdog timer restarted it. It is shown at start-up with the LAST code below.',
       fix: 'Note the LAST number that appears with it. Once is harmless; if it repeats, reinstall the firmware.' },
     { text: 'LAST xx Fxx', level: 'info', sure: true,
-      meaning: 'Shown at start-up when the previous run did not end cleanly. LAST is the last start-up step reached (see step codes); F is a set of fault flags (see fault flags).',
+      meaning: 'Shown at start-up when the previous run did not end cleanly, or a fault flag was recorded (e.g. "LAST 50 F01"). LAST is the last start-up step reached (see step codes); F is a set of fault flags (see fault flags).',
       fix: 'Use the decoder below to translate both numbers.' },
     { text: 'Battery low! Please charge', level: 'warn', sure: true,
       meaning: 'The battery check failed more than twice in a row.',
       fix: 'Charge the gauge over USB.' },
-    { text: 'NFC CRC Error!', level: 'fault', sure: false,
-      meaning: 'A 4 KB block read from the gauge\'s internal memory chip failed its CRC-32 checksum check, even after several retries. Stored data is corrupt or the chip could not be read.',
+    { text: 'NFC CRC Error!', level: 'fault', sure: true,
+      meaning: 'At start-up the gauge reads a 4 KB block from its internal memory chip and checks its CRC-32 checksum. It failed 3 times in a row, so the stored data is corrupt. Shown once after start-up.',
       fix: 'Copy RaceSense.CSV off the gauge first: a Factory reset (gauge Setup menu) clears its settings and stored readings. Then try the Factory reset and reinstall the firmware. If it persists, the memory chip may be faulty.' },
     { text: 'Please set clock', level: 'warn', sure: true,
       meaning: 'The gauge clock has not been set (or lost its time).',
@@ -32,6 +32,15 @@
     { text: 'Plug in T probe', level: 'warn', sure: true,
       meaning: 'The gauge is set to measure temperatures but the temperature probe is not connected.',
       fix: 'Plug in the probe, or change Measurement order to "P only".' },
+    { text: 'Ts only', level: 'info', sure: true,
+      meaning: 'Shown above "Plug in T probe" when the preset measures temperatures only (T only).',
+      fix: 'Plug in the temperature probe.' },
+    { text: 'using USB link', level: 'info', sure: true,
+      meaning: 'The gauge is connected to a PC over USB.', fix: 'Nothing to fix.' },
+    { text: 'Hold select to exit Setup', level: 'info', sure: true,
+      meaning: 'Hint on the gauge\'s own Setup menu.', fix: 'Hold the select button to leave the menu.' },
+    { text: 'Wait %ds or hold lower to exit', level: 'info', sure: true,
+      meaning: 'Countdown hint: the screen closes by itself after the number of seconds shown.', fix: 'Wait, or hold the lower button to leave now.' },
     { text: 'Empty log', level: 'info', sure: true,
       meaning: 'No readings are stored yet.', fix: 'Nothing to fix.' },
     { text: 'LOW / HIGH', level: 'info', sure: true,
@@ -58,21 +67,23 @@
   const STEPS = {
     0x40: { name: 'Power on', meaning: 'Very first step after power-up.', sure: true },
     0x41: { name: 'Clocks started', meaning: 'Main and real-time clocks set up.', sure: true },
-    0x42: { name: 'Screen on, loading settings', meaning: 'Display started; reading saved settings and starting the sensor bus.', sure: false },
+    0x42: { name: 'Screen on, loading settings', meaning: 'Display started; reading saved settings and starting the sensor bus.', sure: true },
     0x44: { name: 'Reading sensor calibration', meaning: 'Reading calibration data from the sensors.', sure: false },
-    0x45: { name: 'Starting timers and clock', meaning: 'Setting up the real-time clock, timers and serial ports.', sure: false },
-    0x46: { name: 'Checking pressure sensor', meaning: 'About to check for a pressure-sensor fault from the last start. If "P-SENSOR ERR" shows with 46, the sensor failed.', sure: true },
+    0x45: { name: 'Starting timers and clock', meaning: 'Setting up the real-time clock, timers and serial ports.', sure: true },
+    0x46: { name: 'Checking pressure sensor', meaning: 'About to check for a pressure-sensor fault (F02) from the last start.', sure: true },
     0x4B: { name: 'Opening log memory', meaning: 'Saved readings found; opening the log.', sure: false },
     0x4C: { name: 'Preparing empty log memory', meaning: 'No saved log found; setting up empty memory.', sure: false },
     0x4D: { name: 'Log memory ready', meaning: 'Log memory step finished.', sure: false },
-    0x43: { name: 'Waiting for pressure sensor', meaning: 'Polling the pressure sensor (up to 400 tries). Stuck here = sensor not answering.', sure: true },
-    0x47: { name: 'Starting USB drive', meaning: 'Setting up the USB connection and files.', sure: false },
-    0x48: { name: 'Checking stored data', meaning: 'Reading memory and checking its CRC (an "NFC CRC Error!" comes from this step).', sure: true },
-    0x54: { name: 'Running', meaning: 'Normal running (main loop). Not shown on screen.', sure: false },
-    0x51: { name: 'Running', meaning: 'Normal running (main loop). Not shown on screen.', sure: false },
-    0x55: { name: 'Running (sleep/wake)', meaning: 'Normal running, around sleep and wake. Not shown on screen.', sure: false },
-    0x56: { name: 'Running (sleep/wake)', meaning: 'Normal running, around sleep and wake. Not shown on screen.', sure: false },
-    0x50: { name: 'Start-up complete', meaning: 'Finished starting normally. LAST 50 with F00 is a clean run.', sure: true },
+    0x43: { name: 'Waiting for pressure sensor', meaning: 'Polling the pressure sensor (up to 400 tries). If it never answers, fault F02 is recorded and start-up carries on.', sure: true },
+    0x47: { name: 'Reading stored data', meaning: 'Reading the memory chip\'s ID, then a 4 KB block of stored data and its CRC-32 checksum (up to 3 tries). Stopping here points to the memory chip.', sure: true },
+    0x48: { name: 'Stored data checked; waiting for clock', meaning: 'The stored-data check is done (a failed check shows "NFC CRC Error!" a little later). Now waiting for 8 ticks of the real-time clock.', sure: true },
+    0x50: { name: 'Start-up complete', meaning: 'Finished starting normally. LAST 50 with F00 is a clean run, including normal power-offs.', sure: true },
+    0x51: { name: 'Start-up timed out (clock)', meaning: 'Start-up gave up waiting for the real-time clock tick between steps 48 and 50. The gauge then switches itself off, so on screen this usually appears as LAST 55.', sure: true },
+    0x52: { name: 'Start-up timed out (clock timer off)', meaning: 'As 51, with the clock wake-up timer switched off. Usually appears as LAST 55.', sure: true },
+    0x53: { name: 'Start-up timed out (clock flag pending)', meaning: 'As 51, with a clock wake-up still pending. Usually appears as LAST 55.', sure: true },
+    0x54: { name: 'Clock stopped (not normally seen)', meaning: 'Clock-tick fault path that is not reached in practice in v1.44.', sure: true },
+    0x55: { name: 'Switched off: clock tick stopped', meaning: 'Written just before the gauge switched itself off because the real-time clock tick stopped arriving. Usually comes with F20 (and F80 if it happened during start-up). Once is harmless; if it repeats, the clock crystal or its parts may be faulty.', sure: true },
+    0x56: { name: 'Clock tick missing while running', meaning: 'The gauge woke up 801 times in a row without a clock tick. It then switches itself off, so this usually appears as LAST 55.', sure: true },
   };
 
   /** Fault flag bits shown as Fxx (hex) in the "LAST xx Fxx" start-up message. */
@@ -81,10 +92,10 @@
     { bit: 0x02, name: 'Pressure sensor did not answer', meaning: 'Same fault as P-SENSOR ERR.', sure: true },
     { bit: 0x04, name: 'Sensor bus 1 was stuck', meaning: 'The I2C bus to the sensors (pins PB6/PB7) was held low at start-up and the gauge had to clock it free. Usually harmless once; if it repeats, a sensor or its wiring may be faulty.', sure: true },
     { bit: 0x08, name: 'Sensor bus 2 was stuck', meaning: 'The second I2C bus (pins PB11/PB13) was held low at start-up and had to be clocked free. Repeats point to the part on that bus or its wiring.', sure: true },
-    { bit: 0x10, name: 'Stored data check', meaning: 'Set by the stored-data CRC check (same step as NFC CRC Error!).', sure: false },
-    { bit: 0x20, name: 'Idle timeout reached', meaning: 'The main loop ran long enough to go to sleep. A marker of normal idling rather than a fault.', sure: false },
-    { bit: 0x40, name: 'Temperature chip slow to answer', meaning: 'The chip at I2C address 0x66 (probably the probe/thermocouple converter) did not answer on the first try; the gauge retried up to 5 times. Repeats suggest a probe-side hardware problem.', sure: false },
-    { bit: 0x80, name: 'Clock wake-up already pending', meaning: 'The real-time clock\'s wake-up flag was already set when the main loop checked it (timing hiccup around sleep/wake).', sure: false },
+    { bit: 0x10, name: 'Memory chip did not answer', meaning: 'The internal memory chip did not return its ID at start-up, so stored data could not be read (the checksum check was skipped). If it repeats, the memory chip or its connection may be faulty.', sure: true },
+    { bit: 0x20, name: 'Switched off: clock tick stopped', meaning: 'The gauge switched itself off because the real-time clock tick stopped arriving (see step 55). Normal idle and button power-offs do not set this.', sure: true },
+    { bit: 0x40, name: 'Clock wake-up timer slow to start', meaning: 'The real-time clock\'s wake-up timer could not be started on the first try; the gauge retried up to 5 times. Once is harmless; repeats point to the clock parts.', sure: true },
+    { bit: 0x80, name: 'Start-up timed out waiting for clock', meaning: 'Start-up gave up waiting for the real-time clock tick and the gauge switched itself off (see steps 51–53 and 55).', sure: true },
   ];
 
   /**
@@ -103,7 +114,6 @@
     0x18: { name: 'Building log file', meaning: 'Making RaceSense.CSV for the USB drive.', sure: false },
   };
   Object.assign(STEPS, BOOT_STEPS);
-  STEPS[0x52] = STEPS[0x53] = { name: 'Running', meaning: 'Normal running (main loop). Not shown on screen.', sure: false };
 
   /** Strict 1–2 digit hex, after removing an optional prefix such as "LAST" or "F". */
   function parseHex(s, prefix) {

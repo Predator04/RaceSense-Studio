@@ -29,7 +29,8 @@ function num(s) {
 function int(s) { const v = num(s); return v === null ? null : Math.round(v); }
 
 function splitLines(text) {
-  return String(text).replace(/^﻿/, '').split(/\r?\n/).map((l) => l.replace(/\0+$/g, '')).filter((l) => l.trim() !== '');
+  // a byte-order mark (from Excel's "CSV UTF-8") arrives as U+FEFF, or as three latin1 characters
+  return String(text).replace(/^(\uFEFF|\xEF\xBB\xBF)/, '').split(/\r\n|\r|\n/).map((l) => l.replace(/\0+$/g, '')).filter((l) => l.trim() !== '');
 }
 
 /** "14:03:22", "07/12/2026" -> "2026-12-07T14:03:22" (gauge local time, no zone) or null. */
@@ -40,6 +41,7 @@ function isoTime(time, date) {
   const [hh, mi, ss] = [+t[1], +t[2], +t[3]];
   const [dd, mo, yy] = [+d[1], +d[2], +d[3]];
   if (mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 59) return null;
+  if (dd > new Date(Date.UTC(yy, mo, 0)).getUTCDate()) return null; // e.g. 31/02
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(yy, 4)}-${p(mo)}-${p(dd)}T${p(hh)}:${p(mi)}:${p(ss)}`;
 }
