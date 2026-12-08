@@ -714,4 +714,4 @@ handle('update:install', 'Installing the update', () => {
   return true;
 });
 
-ipcMain.on('app:log', (e, level, msg) => trustedSender(e) && log(level === 'error' ? 'error' : 'warn', 'renderer', String(msg).slice(0, 2000)));
+ipcMain.on('app:log', (e, level, msg) => trustedSender(e) && log(['error', 'warn', 'info'].includes(level) ? level : 'warn', 'renderer', String(msg).slice(0, 2000)));

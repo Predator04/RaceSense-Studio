@@ -165,7 +165,7 @@ input[type=range].temp { --fill: var(--temp); }
 .ticks span.on { color: var(--accent); font-weight: 700; }
 
 /* ---------- car diagram for tyre targets ---------- */
-.tyres { display: grid; grid-template-columns: 1fr 200px 1fr; gap: 18px; align-items: center; }
+.tyres { display: grid; grid-template-columns: 1fr 200px 1fr; gap: 18px; align-items: center; max-width: 1100px; margin-inline: auto; }
 .tyre-col { display: grid; gap: 22px; }
 /* vehicle picture: a 200x260 top-down drawing (img/*.svg) with the tires, averages and start marker on top */
 .car {

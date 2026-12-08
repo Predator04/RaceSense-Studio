@@ -226,6 +226,8 @@
     // each tire is set on its own
     const setTyre = (t, v) => {
       const psi = S.toPsi(v, u);
+      const away = carTargets.get(p);
+      if (away && veh !== 'car') away.changed = true;
       for (const slot of slotsOf[t]) p.targetsPsi[slot] = psi;
       Object.values(wheels).forEach((w) => w.classList.remove('hl'));
       if (wheels[t]) wheels[t].classList.add('hl');
@@ -267,7 +269,7 @@
         h('p', { class: 'desc temps-note' }, gauge ? 'Read the gauge log to show each tire\'s temperatures here.' : 'Connect the gauge (or open a saved RaceSense.CSV on the Readings page) to show each tire\'s temperatures here.'),
         gauge && !gauge.others.length ? h('button', { class: 'btn', onclick: (e) => busy(e.currentTarget, async () => {
           const r = await api.readGaugeLog(gauge.root);
-          gaugeLog = r; selReading = 0; render();
+          gaugeLog = r; selReading = firstWithTemps(r); render();
           toast(r.readings.length ? `${r.readings.length} readings read from the gauge` : 'No readings stored on the gauge');
         }, { gaugeOp: true }) }, 'Read gauge log') : null);
 
@@ -282,7 +284,12 @@
 
     const pickVehicle = (v) => {
       if (v === p.vehicle) return;
+      // leaving race car: remember its four pressure builds (2-tire vehicles copy one tire onto
+      // another), and put them back on return unless a pressure was changed in between
+      if (p.vehicle === 'car') carTargets.set(p, { targets: { ...p.targetsPsi }, changed: false });
+      const kept = v === 'car' ? carTargets.get(p) : null;
       p.vehicle = v;
+      if (kept && !kept.changed) Object.assign(p.targetsPsi, kept.targets);
       if (v === 'car') { if (p.gaugeMode === 'twoTyres') p.gaugeMode = 'fourTyres'; } else { p.gaugeMode = 'twoTyres'; p.startTyre = Math.min(p.startTyre, 1); }
       S.mirrorTargets(v, p.targetsPsi);
       changed(true);
@@ -385,7 +392,7 @@
     const preview = h('div', { class: `oled ${g.brightness}` },
       h('div', { class: 'big' }, `RF ${rf} ${p.units === 'kgf' ? 'KG' : p.units.toUpperCase()}`),
       h('div', { class: 'small' }, h('span', {}, g.dateFormat === 'mdy' ? '12/05/2026' : g.dateFormat === 'ymd' ? '2026/12/05' : '05/12/2026'),
-        h('span', {}, `TRK 21${g.tempUnits === 'F' ? '°F' : '°C'}`)));
+        h('span', {}, g.tempUnits === 'F' ? 'TRK 70°F' : 'TRK 21°C')));
     return [
       title('Display', 'global'),
       h('div', { class: 'grid' },
@@ -412,6 +419,7 @@
           inp.setSelectionRange(pos, pos);
         }
         g.sessionLabels[i] = inp.value;
+        edited = true; // a gauge setting: a gauge plugged in now mustn't replace it
         markEnds(); persist();
       });
       return inp;
@@ -675,7 +683,11 @@
   }
   /** Log tyre (RF/RR/LR/LF) for a Pressure-page tyre key; 2-tyre readings are logged as RF (F.) and RR (R.). */
   const LOG_TYRE = { LF: 'LF', LR: 'LR', RF: 'RF', RR: 'RR', F: 'RF', R: 'RR', L: 'RF' };
-  const NO_TEMPS = { tempIn: null, tempMid: null, tempOut: null, tempAvg: null };
+  /** Index of the newest reading that has tire temperatures (0 if none do), so a reading taken without the probe doesn't hide them. */
+  const firstWithTemps = (log) => Math.max(0, (log && log.readings || []).findIndex((x) => x.tyres && Object.values(x.tyres).some((t) => t.tempAvg !== null)));
+  /** Race-car pressure builds remembered while a preset is switched to a 2-tire vehicle. */
+  const carTargets = new WeakMap();
+  const NO_TEMPS ={ tempIn: null, tempMid: null, tempOut: null, tempAvg: null };
   const shownReading = () => (gaugeLog && gaugeLog.layout === 'tyres' && gaugeLog.readings.length
     ? gaugeLog.readings[Math.min(selReading, gaugeLog.readings.length - 1)] : null);
 
@@ -711,7 +723,7 @@
     const fmt = (v, dp = 1) => (v === null || v === undefined ? '–' : Number(v).toFixed(dp));
     const loaded = (r, what) => {
       if (!r) return;
-      gaugeLog = r; selReading = 0;
+      gaugeLog = r; selReading = firstWithTemps(r);
       render();
       const extra = r.skipped ? ` (${r.skipped} line${r.skipped === 1 ? '' : 's'} could not be read)` : '';
       toast(r.readings.length ? `${r.readings.length} reading${r.readings.length === 1 ? '' : 's'} ${what}${extra}` : `No readings stored ${what}${extra}`, r.skipped ? 'warn' : 'ok');
@@ -968,8 +980,9 @@
    * not yet written to it) and its log, so the tire temperatures show straight away.
    */
   async function autoPull(root) {
-    if (gaugeOpRunning) return;
+    if (gaugeOpRunning) { api.log('info', 'auto pull skipped: a gauge operation is running'); return; }
     gaugeOpRunning = true; refreshButtons();
+    api.log('info', `auto pull from ${root} (setup ${edited ? 'kept: changes here not written yet' : 'will be read'})`);
     const where = `the gauge (${driveLabel(root)})`;
     const done = [];
     let warn = null;
@@ -988,7 +1001,9 @@
       }
       try {
         const r = await retry(() => api.readGaugeLog(root));
-        gaugeLog = r; selReading = 0;
+        gaugeLog = r; selReading = firstWithTemps(r);
+        const withT = r.readings.filter((x) => x.tyres && Object.values(x.tyres).some((t) => t.tempAvg !== null)).length;
+        api.log('info', `auto pull: log layout ${r.layout}, ${r.readings.length} readings, ${withT} with temperatures, ${r.skipped} lines skipped`);
         done.push(r.readings.length ? `${r.readings.length} readings` : 'the log (no readings stored)');
       } catch (e) {
         api.log('warn', `auto read of the gauge log: ${errMsg(e)}`);
